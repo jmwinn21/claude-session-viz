@@ -221,6 +221,9 @@ func (s *Snap) Range(from, to string) *Snap {
 	if from == "" && to == "" {
 		return s
 	}
+	if from != "" && to != "" && from > to { // a reversed range means the days between them
+		from, to = to, from
+	}
 	key := from + ".." + to
 	s.rmu.Lock()
 	defer s.rmu.Unlock()

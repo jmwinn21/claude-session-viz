@@ -22,6 +22,9 @@ func TestRangeKeepsSessionsBetweenDaysInclusive(t *testing.T) {
 	if r := s.Range("", "2026-03-09"); len(r.Rows) != 1 || r.Rows[0].S.ID != "early" {
 		t.Fatalf("open from: got %d rows", len(r.Rows))
 	}
+	if r := s.Range("2026-03-20", "2026-03-10"); len(r.Rows) != 2 {
+		t.Fatalf("reversed range: got %d rows, want 2", len(r.Rows))
+	}
 	if s.Range("", "") != s {
 		t.Fatal("no range should return the Snap itself")
 	}
