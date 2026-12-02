@@ -45,19 +45,21 @@ func tickLive() tea.Cmd {
 }
 
 type ui struct {
-	m      *model.Model
-	tab    int
-	table  table.Model
-	filter textinput.Model
-	rows   []*stats.Row
-	curID  string
-	notes  []link.Match
-	vp     viewport.Model
-	status string
+	m        *model.Model
+	tab      int
+	table    table.Model
+	filter   textinput.Model
+	from, to textinput.Model // the header's date range, YYYY-MM-DD; applied on enter
+	rows     []*stats.Row
+	curID    string
+	notes    []link.Match
+	vp       viewport.Model
+	status   string
+	applied  [2]string // from and to as last applied, so esc can undo an edit
 }
 
 func Run(m *model.Model) error {
-	u := &ui{m: m, filter: textinput.New(), vp: viewport.New(80, 20)}
+	u := &ui{m: m, filter: textinput.New(), from: dateInput(), to: dateInput(), vp: viewport.New(80, 20)}
 	u.filter.Placeholder = "/ to filter by title, project, date, model or skill"
 	u.table = table.New(table.WithColumns(columns(100)), table.WithFocused(true))
 	u.reload()
@@ -67,6 +69,39 @@ func Run(m *model.Model) error {
 
 func (u *ui) Init() tea.Cmd { return nil }
 
+func dateInput() textinput.Model {
+	t := textinput.New()
+	t.Placeholder, t.CharLimit, t.Width, t.Prompt = "YYYY-MM-DD", 10, 10, ""
+	return t
+}
+
+// snap is the Snap cut to the header's dates; every tab but Session and Live reads it.
+func (u *ui) snap() *model.Snap { return u.m.Snap().Range(u.applied[0], u.applied[1]) }
+
+// dateKey edits a focused date field: enter applies it if it is a date (or empty), esc undoes.
+func (u *ui) dateKey(in *textinput.Model, msg tea.KeyMsg) tea.Cmd {
+	switch msg.String() {
+	case "enter":
+		if _, err := time.Parse("2006-01-02", in.Value()); in.Value() != "" && err != nil {
+			u.status = "dates look like 2026-01-31"
+			return nil
+		}
+		in.Blur()
+		u.applied = [2]string{u.from.Value(), u.to.Value()}
+		u.reload()
+		u.setContent()
+		return nil
+	case "esc":
+		u.from.SetValue(u.applied[0])
+		u.to.SetValue(u.applied[1])
+		in.Blur()
+		return nil
+	}
+	var cmd tea.Cmd
+	*in, cmd = in.Update(msg)
+	return cmd
+}
+
 func columns(w int) []table.Column {
 	title := max(20, w-16-14-12-7-8-6-6-18)
 	return []table.Column{{Title: "Start", Width: 16}, {Title: "Project", Width: 14}, {Title: "Title", Width: title}, {Title: "Model", Width: 12},
@@ -74,7 +109,7 @@ func columns(w int) []table.Column {
 }
 
 func (u *ui) reload() {
-	s := u.m.Snap()
+	s := u.snap()
 	q := strings.ToLower(u.filter.Value())
 	inPrompts := map[string]bool{} // 3+ letters also search what you typed to Claude
 	if len([]rune(q)) >= 3 && s.Shows("sessions.search") {
@@ -99,10 +134,24 @@ func (u *ui) reload() {
 			fmt.Sprint(r.ToolCount), fmt.Sprint(len(s.Links[r.S.ID].All()))})
 	}
 	u.table.SetRows(trs)
-	u.status = fmt.Sprintf("%d sessions, %d imported, %d archived, loaded in %s", len(s.Rows), s.Sync.Parsed, s.Sync.Archived, s.Took.Round(time.Millisecond))
+	u.status = fmt.Sprintf("%d sessions%s, %d imported, %d archived, loaded in %s", len(s.Rows), u.rangeNote(), s.Sync.Parsed, s.Sync.Archived, s.Took.Round(time.Millisecond))
 	if len(s.Warnings) > 0 {
 		u.status += "  ⚠ " + strings.Join(s.Warnings, "; ")
 	}
+}
+
+// rangeNote describes the applied dates for the status line, "" when there are none.
+func (u *ui) rangeNote() string {
+	f, t := u.applied[0], u.applied[1]
+	switch {
+	case f == "" && t == "":
+		return ""
+	case t == "":
+		return " since " + f
+	case f == "":
+		return " until " + t
+	}
+	return " from " + f + " to " + t
 }
 
 // modelCol is the session's main model for the list, blank when Settings hides it.
@@ -114,10 +163,10 @@ func modelCol(s *model.Snap, r *stats.Row) string {
 }
 
 func (u *ui) setContent() {
-	s := u.m.Snap()
+	s := u.snap()
 	switch u.tab {
 	case 1:
-		u.vp.SetContent(u.renderSession(s))
+		u.vp.SetContent(u.renderSession(u.m.Snap())) // a session opened is shown whatever the dates
 	case 2:
 		u.vp.SetContent(renderCost(s))
 	case 3:
@@ -160,6 +209,12 @@ func (u *ui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return u, tickLive()
 	case tea.KeyMsg:
 		k := msg.String()
+		if u.from.Focused() {
+			return u, u.dateKey(&u.from, msg)
+		}
+		if u.to.Focused() {
+			return u, u.dateKey(&u.to, msg)
+		}
 		if u.filter.Focused() {
 			if k == "enter" || k == "esc" {
 				u.filter.Blur()
@@ -190,6 +245,22 @@ func (u *ui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case k == "r":
 			u.status = "importing new sessions…"
 			return u, func() tea.Msg { return refreshed{u.m.Refresh()} }
+		case k == "F" || k == "T":
+			in := &u.from
+			if k == "T" {
+				in = &u.to
+			}
+			in.Focus()
+			in.CursorEnd()
+			return u, textinput.Blink
+		case k == "x": // clear filters: dates and the Sessions filter
+			u.from.SetValue("")
+			u.to.SetValue("")
+			u.filter.SetValue("")
+			u.applied = [2]string{}
+			u.reload()
+			u.setContent()
+			return u, nil
 		case k == "/" && u.tab == 0:
 			u.filter.Focus()
 			return u, textinput.Blink
@@ -229,7 +300,7 @@ func (u *ui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (u *ui) View() string {
 	var tabs []string
-	snap := u.m.Snap()
+	snap := u.snap()
 	for i, n := range tabNames {
 		if !snap.Shows(tabFeature[i]) {
 			continue
@@ -240,6 +311,9 @@ func (u *ui) View() string {
 		}
 		tabs = append(tabs, st.Render(n))
 	}
+	if u.tab != 1 && u.tab != liveTab { // the dates don't apply to Session and Live
+		tabs = append(tabs, dimT.Render("   F from ")+u.from.View()+dimT.Render("  T to ")+u.to.View()+dimT.Render("  x clear"))
+	}
 	body := u.vp.View()
 	if u.tab == 0 {
 		body = u.filter.View() + "\n" + u.table.View()
@@ -247,7 +321,7 @@ func (u *ui) View() string {
 			body = heatmap(snap) + body
 		}
 	}
-	help := "tab: switch  /: filter (3+ letters search prompts too)  enter: open  esc: back  1-9: open note  R: resume in claude  r: refresh  q: quit"
+	help := "tab: switch  /: filter (3+ letters search prompts too)  F/T: from/to date  x: clear filters  enter: open  esc: back  1-9: open note  R: resume in claude  r: refresh  q: quit"
 	return lipgloss.JoinHorizontal(lipgloss.Top, tabs...) + "\n" + body + "\n" + dimT.Render(u.status+"   "+help)
 }
 
