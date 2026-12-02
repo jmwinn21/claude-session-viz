@@ -49,6 +49,10 @@ type Snap struct {
 
 	searchOnce sync.Once
 	lower      [][]string // per row: lower-cased title, then prompts; built on the first Search
+
+	rmu   sync.Mutex
+	rkey  string // the last Range, and its Snap
+	rsnap *Snap
 }
 
 type Model struct {
@@ -187,18 +191,59 @@ func (m *Model) Refresh() error {
 		s.Warnings = append(s.Warnings, "links not cached: "+err.Error())
 	}
 	diag.Logf("links", "%d sessions linked, %d from the cache", len(s.Rows), len(s.Rows)-len(fresh))
-	s.Tools, s.Bash, s.Files = stats.Tools(ss), stats.TopBash(ss, 15), stats.TopFiles(ss, 15)
-	s.ByDay, s.ByProject = stats.GroupBy(s.Rows, stats.Day), stats.GroupBy(s.Rows, stats.Project)
-	s.ByModel, s.Skills = stats.ByModel(s.Rows), stats.Skills(s.Rows)
-	s.TopPrompts, s.Hours, s.Flow = stats.TopPrompts(s.Rows, m.prices, 30), stats.HourOfWeek(s.Rows, m.prices), stats.ToolFlow(ss, 40)
-	s.Repeats, s.Allow, s.Failures = stats.RepeatedPrompts(s.Rows, 20), stats.AllowSuggestions(ss, 20), stats.Failures(ss, 30)
-	s.Unpriced = stats.Unpriced(s.Rows)
+	s.aggregate()
 	s.Took = time.Since(t0)
 	diag.Logf("import", "load finished in %s", s.Took.Round(time.Millisecond))
 	if m.snap.Swap(s) == nil {
 		close(m.ready)
 	}
 	return nil
+}
+
+// aggregate fills the rollups (cost, tools, insights) from s.Rows.
+func (s *Snap) aggregate() {
+	ss := make([]*parse.Session, len(s.Rows))
+	for i := range s.Rows {
+		ss[i] = s.Rows[i].S
+	}
+	s.Tools, s.Bash, s.Files = stats.Tools(ss), stats.TopBash(ss, 15), stats.TopFiles(ss, 15)
+	s.ByDay, s.ByProject = stats.GroupBy(s.Rows, stats.Day), stats.GroupBy(s.Rows, stats.Project)
+	s.ByModel, s.Skills = stats.ByModel(s.Rows), stats.Skills(s.Rows)
+	s.TopPrompts, s.Hours, s.Flow = stats.TopPrompts(s.Rows, s.Prices, 30), stats.HourOfWeek(s.Rows, s.Prices), stats.ToolFlow(ss, 40)
+	s.Repeats, s.Allow, s.Failures = stats.RepeatedPrompts(s.Rows, 20), stats.AllowSuggestions(ss, 20), stats.Failures(ss, 30)
+	s.Unpriced = stats.Unpriced(s.Rows)
+}
+
+// Range returns the Snap cut to sessions started from `from` to `to`, both "2006-01-02" local days
+// and inclusive; an empty bound is open. With both empty it returns s. The last cut is kept.
+// ponytail: a one-entry cache, fine while one person switches ranges; key by range if front ends race.
+func (s *Snap) Range(from, to string) *Snap {
+	if from == "" && to == "" {
+		return s
+	}
+	key := from + ".." + to
+	s.rmu.Lock()
+	defer s.rmu.Unlock()
+	if s.rkey == key {
+		return s.rsnap
+	}
+	r := &Snap{Vaults: s.Vaults, Prices: s.Prices, Hide: s.Hide, Sync: s.Sync, Warnings: s.Warnings, Took: s.Took,
+		ByID: map[string]*stats.Row{}, Links: map[string]link.Links{}, NoteSessions: map[*vault.Note][]string{}}
+	for _, row := range s.Rows {
+		if d := stats.Day(row); (from == "" || d >= from) && (to == "" || d <= to) {
+			r.Rows = append(r.Rows, row)
+		}
+	}
+	for i := range r.Rows {
+		id := r.Rows[i].S.ID
+		r.ByID[id], r.Links[id] = &r.Rows[i], s.Links[id]
+		for _, mt := range s.Links[id].All() {
+			r.NoteSessions[mt.Note] = append(r.NoteSessions[mt.Note], id)
+		}
+	}
+	r.aggregate()
+	s.rkey, s.rsnap = key, r
+	return r
 }
 
 // RelatedSessions ranks other sessions by how many linked notes they share with id.

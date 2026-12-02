@@ -78,13 +78,30 @@ func writeJSON(w http.ResponseWriter, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
+// ranged is the Snap cut to ?from= and ?to= (YYYY-MM-DD, inclusive, either may be left out).
+// /api/sessions, /api/note, /api/search, /api/stats and /api/graph take them.
+func ranged(m *model.Model, w http.ResponseWriter, r *http.Request) (*model.Snap, bool) {
+	q := r.URL.Query()
+	from, to := q.Get("from"), q.Get("to")
+	for _, d := range []string{from, to} {
+		if _, err := time.Parse("2006-01-02", d); d != "" && err != nil {
+			http.Error(w, "from and to are dates like 2026-01-31", http.StatusBadRequest)
+			return nil, false
+		}
+	}
+	return m.Snap().Range(from, to), true
+}
+
 func Handler(m *model.Model) http.Handler {
 	mux := http.NewServeMux()
 	sub, _ := fs.Sub(assets, "assets")
 	mux.Handle("GET /", http.FileServerFS(sub))
 
 	mux.HandleFunc("GET /api/sessions", func(w http.ResponseWriter, r *http.Request) {
-		s := m.Snap()
+		s, ok := ranged(m, w, r)
+		if !ok {
+			return
+		}
 		out := make([]summary, len(s.Rows))
 		for i := range s.Rows {
 			out[i] = sum(s, &s.Rows[i])
@@ -114,7 +131,10 @@ func Handler(m *model.Model) http.Handler {
 
 	// One note and every session linked to it, newest first.
 	mux.HandleFunc("GET /api/note", func(w http.ResponseWriter, r *http.Request) {
-		s := m.Snap()
+		s, ok := ranged(m, w, r)
+		if !ok {
+			return
+		}
 		v, n := s.Note(r.URL.Query().Get("id"))
 		if n == nil {
 			http.Error(w, "no such note", http.StatusNotFound)
@@ -141,7 +161,10 @@ func Handler(m *model.Model) http.Handler {
 
 	// Sessions whose title or prompts contain q.
 	mux.HandleFunc("GET /api/search", func(w http.ResponseWriter, r *http.Request) {
-		s := m.Snap()
+		s, ok := ranged(m, w, r)
+		if !ok {
+			return
+		}
 		type hit struct {
 			summary
 			Snippets []string `json:"snippets"`
@@ -192,7 +215,10 @@ func Handler(m *model.Model) http.Handler {
 	})
 
 	mux.HandleFunc("GET /api/stats", func(w http.ResponseWriter, r *http.Request) {
-		s := m.Snap()
+		s, ok := ranged(m, w, r)
+		if !ok {
+			return
+		}
 		top := []summary{}
 		for _, rr := range stats.TopByCost(s.Rows, 10) {
 			top = append(top, sum(s, rr))
@@ -203,7 +229,10 @@ func Handler(m *model.Model) http.Handler {
 	})
 
 	mux.HandleFunc("GET /api/graph", func(w http.ResponseWriter, r *http.Request) {
-		s := m.Snap()
+		s, ok := ranged(m, w, r)
+		if !ok {
+			return
+		}
 		els := graph.Build(s.Rows, s.Links)
 		if r.URL.Query().Has("layout") {
 			graph.Layout(els)
