@@ -60,3 +60,6 @@ Vault indexing and topic matching, with timings and known weaknesses: [docs/inde
   (`internal/*/testdata`). Never commit real transcripts, vault notes, archive files or screenshots
   of them.
 - Tests are small and table-free: one test per behaviour that would break silently.
+- **Docs before every commit.** README.md (user docs) and AGENTS.md (layout, commands, rules) must
+  describe the change being committed. Code review checks this: a change that leaves either one
+  out of date is not done.
