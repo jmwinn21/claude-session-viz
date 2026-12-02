@@ -1,0 +1,757 @@
+// csviz in Herdr: your Claude Code sessions, their cost, tools and the vault notes they link to.
+// Data comes from the csviz program (`csviz json ...`), so the TUI, the desktop app and this mod
+// read the same archive and the same vault list (~/.config/csviz/config.toml).
+//   Open: command palette → "Claude sessions (csviz)", or herdr-app do tab.new --mod csviz
+
+import { View, div, PathBuilder } from "gpui-kit";
+import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { exec, theme, settings, run, pickFolder, checking, props as hprops } from "herdr";
+
+const TABS = ["Sessions", "Session", "Live", "Cost", "Tools", "Explore", "Insights", "Graph", "Settings"];
+// on: whether Settings shows a feature (config.toml hide = [...]); a hidden view drops its tab
+const on = (id) => !(prefs.hide || []).includes(id);
+const tabOn = (name) => on("view." + name.toLowerCase());
+const VIEWERS = [["VS Code", "code {path}"], ["Neovim in a terminal", "$TERMINAL -e nvim {path}"], ["Emacs", "emacsclient -n {path}"], ["Zed", "zed {path}"]];
+const DEBUG = [["import", "Session import"], ["vault", "Vault indexing"], ["links", "Note links per session"], ["api", "API requests"]];
+const KINDS = [["touched", "Touched"], ["related", "Topic match"], ["wikilink", "Wikilinks"]];
+const TYPES = [["session", "Sessions, sized by cost"], ["note", "Vault notes"], ["topic", "Topics"], ["project", "Projects"]];
+
+const usd = (n) => "$" + (n ?? 0).toFixed(2);
+const dur = (s) => (s < 60 ? Math.round(s) + "s" : s < 3600 ? Math.round(s / 60) + "m" : (s / 3600).toFixed(1) + "h");
+const tok = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n));
+const base = (p) => String(p ?? "").split("/").filter(Boolean).pop() || p;
+const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const cacheHit = (u) => (u.CacheRead || 0) / ((u.Input || 0) + (u.CacheRead || 0) + (u.CacheWrite5m || 0) + (u.CacheWrite1h || 0) || 1);
+// burn: a live session's average spend per hour so far
+const burn = (r) => { const h = (Date.now() - Date.parse(r.start.replace(" ", "T"))) / 3.6e6; return h > 0.05 && r.cost > 0 ? `   ${usd(r.cost / h)}/hour` : ""; };
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const hms = (t) => new Date(t).toTimeString().slice(0, 8);
+
+// Settings from config.toml (theme, palette), shared with the desktop app and browser view.
+let prefs = {};
+const isDark = () => prefs.theme === "dark" || (prefs.theme !== "light" && !!settings()?.dark);
+const palName = () => (prefs.palette === "omatic" ? "omatic" : "csviz");
+
+// Node types and the heatmap ramp, light and dark steps. Omatic comes from the omatic-light/dark btop themes.
+const PAL = {
+  csviz: {
+    light: { session: "#257de0", note: "#f47230", topic: "#00b894", project: "#8a8a8a", ramp: ["#b6d5f8", "#6aabf1", "#257de0", "#1757ac"] },
+    dark: { session: "#338ced", note: "#e76624", topic: "#00a888", project: "#8a8a8a", ramp: ["#0f4a96", "#2370cd", "#519ced", "#9dc8f7"] },
+  },
+  omatic: {
+    light: { session: "#0d5fa4", note: "#8b5e00", topic: "#2e7d32", project: "#757575", ramp: ["#b5d3ee", "#5fa0d8", "#0d5fa4", "#03234d"] },
+    dark: { session: "#5bc2e7", note: "#ffb11c", topic: "#5fb886", project: "#7c8da6", ramp: ["#0a4275", "#1f7fb8", "#41b6e6", "#a6e1f5"] },
+  },
+};
+const pal = () => PAL[palName()][isDark() ? "dark" : "light"];
+
+// UI colours when the theme is forced or the palette is Omatic; otherwise Herdr's own theme.
+const LOOKS = {
+  csviz: {
+    light: { surface: "#eef1f4", background: "#ffffff", raised: "#ffffff", chrome: "#e4e8ed", foreground: "#1a1d22", muted: "#4a515c", dim: "#5b6270", border: "#d5dae1", input: "#d5dae1", hover: "#e4e8ed", selected: "#d5dae1", accent: "#257de0", blocked: "#c8333a", canvas: "#f7f9fb" },
+    dark: { surface: "#1c2027", background: "#242932", raised: "#242932", chrome: "#242932", foreground: "#e9ecf0", muted: "#b4bcc8", dim: "#9aa3b0", border: "#343a45", input: "#343a45", hover: "#2c323c", selected: "#343a45", accent: "#519ced", blocked: "#eb6263", canvas: "#20252d" },
+  },
+  omatic: {
+    light: { surface: "#f3f6f9", background: "#ffffff", raised: "#ffffff", chrome: "#ffffff", foreground: "#03234d", muted: "#404040", dim: "#5f6b7a", border: "#dce3ea", input: "#dce3ea", hover: "#dce7f2", selected: "#dce7f2", accent: "#0d5fa4", blocked: "#a00215", canvas: "#f8fafc" },
+    dark: { surface: "#03234d", background: "#072d5c", raised: "#072d5c", chrome: "#072d5c", foreground: "#ececec", muted: "#c3cdd9", dim: "#9aabc2", border: "#0a4275", input: "#0a4275", hover: "#0a3a6b", selected: "#0a4275", accent: "#5bc2e7", blocked: "#ff7a88", canvas: "#042958" },
+  },
+};
+const look = () => (prefs.palette === "omatic" || prefs.theme === "light" || prefs.theme === "dark"
+  ? { ...theme(), ...LOOKS[palName()][isDark() ? "dark" : "light"] } : theme());
+
+export default class Csviz extends View {
+  init(props, cx) {
+    props = { ...(props || {}), ...(hprops() || {}) }; // init's argument can be empty; props() has them
+    this.tab = TABS.includes(props?.tab) ? props.tab : "Sessions"; // props.tab opens a view directly
+    this.hits = {}; this.hitsFor = ""; // prompt search: session id -> matching prompt excerpts
+    this.bin = localStorage.getItem("bin") || "csviz";
+    this.kinds = new Set(KINDS.map((k) => k[0]));
+    this.cmp = []; this.cmpData = null; this.laneDays = 0; // Explore: sessions to compare, swimlane range (0 = all)
+    this.types = new Set(TYPES.map((k) => k[0])); // node types shown in the graph
+    this.minLinks = 2; this.labels = "some"; this.quiet = false; // graph noise controls, as in the desktop UI
+    this.view = { ox: 0, oy: 0, s: 1 };
+    this.size = { width: 800, height: 600 };
+    this.filter = InputState.new({ placeholder: "Filter by title, project or date; Enter also searches your prompts" });
+    this.filter.on("change", (_e, cx) => cx.notify());
+    this.filter.on("submit", (_e, cx) => this.search(cx));
+    this.find = InputState.new({ placeholder: "Find in graph" });
+    this.find.on("change", (_e, cx) => cx.notify());
+    this.viewerCmd = InputState.new({ placeholder: "code {path}" });
+    this.viewerCmd.on("submit", (_e, cx) => this.save({ viewer_cmd: this.viewerCmd.value().trim() }, cx));
+    this.vaultPath = InputState.new({ placeholder: "Vault folder, e.g. ~/work-vault" });
+    this.vaultPath.on("submit", (_e, cx) => this.addVault(this.vaultPath.value(), cx));
+    this.skills = InputState.new({ placeholder: "e.g. daily-brief, morning" });
+    this.skills.on("submit", (_e, cx) => this.saveSkills(cx));
+    this.projects = InputState.new({ placeholder: "~/.claude/projects" });
+    this.projects.on("submit", (_e, cx) => this.save({ projects: this.projects.value().trim() }, cx));
+    this.binPath = InputState.new({ placeholder: "Full path to csviz" });
+    this.binPath.on("submit", (_e, cx) => { this.bin = this.binPath.value().trim() || "csviz"; localStorage.setItem("bin", this.bin); this.load(cx); });
+    if (checking()) return;
+    this.load(cx);
+    if (props.session) this.openSession(props.session, cx); // props.session opens one session
+    if (this.tab === "Live") this.pollLive(cx);
+  }
+
+  async csviz(args) {
+    const r = await exec(this.bin, args, { timeout: 120000 });
+    if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || `csviz exited ${r.code}`);
+    return r.stdout;
+  }
+
+  load(cx) {
+    this.loading = true;
+    this.error = null;
+    cx.spawn(async (cx) => {
+      try {
+        const [sessions, stats, graph, prefsNow] = JSON.parse(await this.csviz(["json", "/api/sessions", "/api/stats", "/api/graph?layout=1", "/api/settings"]));
+        Object.assign(this, { sessions, stats, graph: indexGraph(graph), missing: false });
+        this.useSettings(prefsNow);
+      } catch (e) {
+        this.missing = /ENOENT|not found|No such file|cannot start|spawn/i.test(String(e.message));
+        this.error = String(e.message);
+      }
+      this.loading = false;
+      cx.notify();
+    });
+  }
+
+  openSession(id, cx) {
+    this.tab = "Session";
+    this.detail = null;
+    this.tl = { limit: 150, open: new Set(), tools: false, replay: 1, // replay: 0..1 of the session's time span
+      showTools: (cx) => { this.tl.tools = !this.tl.tools; cx.notify(); },
+      toggle: (id, cx) => { this.tl.open.has(id) ? this.tl.open.delete(id) : this.tl.open.add(id); cx.notify(); },
+      more: (cx) => { this.tl.limit += 150; cx.notify(); } };
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try { this.detail = JSON.parse(await this.csviz(["json", "/api/session?id=" + encodeURIComponent(id)])); }
+      catch (e) { this.detail = { error: String(e.message) }; }
+      cx.notify();
+    });
+  }
+
+  // opens a note with the viewer chosen in Settings (Obsidian, the system app or a command)
+  openNote(id, cx) {
+    cx.spawn(async (cx) => {
+      try { await this.csviz(["open", id]); } catch (e) { this.notice = "Could not open note: " + String(e.message).replace(/^csviz: /, ""); cx.notify(); }
+    });
+  }
+
+  search(cx) {
+    const q = this.filter.value().trim().toLowerCase();
+    if (q.length < 3) return;
+    cx.spawn(async (cx) => {
+      try {
+        const r = JSON.parse(await this.csviz(["json", "/api/search?q=" + encodeURIComponent(q)]));
+        this.hits = Object.fromEntries(r.map((h) => [h.id, h.snippets || []])); this.hitsFor = q;
+      } catch (e) { this.notice = "Search failed: " + String(e.message); }
+      cx.notify();
+    });
+  }
+
+  // Live re-reads /api/live every 3 s while its tab is open; `csviz json /api/live` skips the import, so it is cheap
+  pollLive(cx) {
+    if (this.polling) return;
+    this.polling = true;
+    cx.spawn(async (cx) => {
+      while (this.tab === "Live") {
+        try { this.live = JSON.parse(await this.csviz(["json", "/api/live"])); this.liveErr = null; } catch (e) { this.liveErr = String(e.message); }
+        cx.notify();
+        await cx.sleep(3000);
+      }
+      this.polling = false;
+    });
+  }
+
+  useSettings(s) {
+    this.prefs = prefs = s;
+    this.skills.set_value(s.ignore_skills.join(", "));
+    this.viewerCmd.set_value(s.viewer_cmd || "");
+    this.projects.set_value(s.projects);
+  }
+
+  // save writes settings with `csviz set`. Theme and colours apply at once; the rest re-imports.
+  save(body, cx) {
+    const quick = Object.keys(body).every((k) => ["theme", "palette", "viewer", "viewer_cmd", "debug", "hide"].includes(k));
+    if (quick) prefs = this.prefs = { ...this.prefs, ...body };
+    this.notice = quick ? "" : "Saving and re-reading your notes…";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try { this.useSettings(JSON.parse(await this.csviz(["set", JSON.stringify(body)]))); this.notice = quick ? "" : "Saved."; }
+      catch (e) { this.notice = "Not saved: " + String(e.message).replace(/^csviz: /, ""); }
+      if (quick) cx.notify(); else this.load(cx);
+    });
+  }
+
+  addVault(path, cx) {
+    path = String(path ?? "").trim();
+    if (path) this.save({ vaults: [...this.prefs.vaults.map((v) => v.path), path] }, cx);
+    this.vaultPath.set_value("");
+  }
+
+  removeVault(path, cx) { this.save({ vaults: this.prefs.vaults.map((v) => v.path).filter((p) => p !== path) }, cx); }
+
+  saveSkills(cx) { this.save({ ignore_skills: this.skills.value().split(",") }, cx); }
+
+  render(cx) {
+    const t = look();
+    const head = h_flex().gap(2).px(12).py(6).items_center().border_b(1).border_color(t.border).bg(t.chrome).flex_none().children([
+      ...TABS.filter(tabOn).map((name) => btn(`tab-${name}`, name, this.tab === name, (_e, cx) => { this.tab = name; if (name === "Live") this.pollLive(cx); cx.notify(); })),
+      div().flex_1(),
+      div().text_size(12).text_color(t.dim).pr(8).child((this.loading ? "Importing sessions…" : this.stats ? `${this.sessions.length} sessions, ${this.stats.sync.Parsed} new` : "")),
+      btn("refresh", "Import new sessions", false, (_e, cx) => this.load(cx)),
+    ]);
+    let body;
+    if (this.missing) body = this.setup(t);
+    else if (this.error && !this.sessions) body = empty(t, `csviz failed: ${this.error}`);
+    else if (!this.sessions) body = empty(t, "Loading sessions…");
+    else body = { Sessions: this.list, Session: this.session, Live: this.liveView, Cost: this.cost, Tools: this.tools, Explore: this.explore, Insights: this.insights, Graph: this.graphView, Settings: this.settingsView }[this.tab].call(this, t, cx);
+    return v_flex().id("root").size_full().bg(t.surface).text_color(t.foreground).text_size(13)
+      .on_size_change((size, cx) => { this.size = size; cx.notify(); })
+      .child(head).child(div().flex_1().min_h(0).child(body));
+  }
+
+  setup(t) {
+    return v_flex().p(24).gap(10).max_w(640).children([
+      div().text_size(18).font_semibold().child("csviz isn't installed on this machine"),
+      div().text_color(t.muted).child("Install it from the csviz repo with `make install` (it goes to ~/.local/bin). Or enter where it is:"),
+      field(t, this.binPath),
+      this.error ? div().text_size(12).text_color(t.dim).child(this.error) : null,
+    ].filter(Boolean));
+  }
+
+  // ---- Sessions: summary, heatmap, list
+
+  list(t, cx) {
+    const q = this.filter.value().toLowerCase();
+    const hits = q && this.hitsFor === q.trim() ? this.hits : {};
+    const rows = this.sessions.filter((s) => !q || hits[s.id] || `${s.title} ${s.project} ${s.start} ${s.model} ${(s.skills || []).join(" ")}`.toLowerCase().includes(q));
+    const linked = this.sessions.filter((s) => s.notes).length;
+    const total = this.sessions.reduce((a, s) => a + s.cost, 0);
+    const first = this.sessions.map((s) => s.start).sort()[0];
+    return v_flex().id("sessions").size_full().overflow_y_scrollbar().p(20).gap(14).children([
+      div().text_size(22).child(`${this.sessions.length} sessions since ${first?.slice(0, 10)}. ${usd(total)} spent, ${linked} linked to your notes.`),
+      on("sessions.heatmap") ? heatmap(t, this.stats.byDay || [], (day, cx) => { this.filter.set_value(day); cx.notify(); }) : null,
+      field(t, this.filter),
+      v_flex().children(rows.slice(0, 300).map((s) =>
+        h_flex().id(`s-${s.id}`).gap(14).px(8).py(5).rounded(4).hover((x) => x.bg(t.hover)).cursor_pointer()
+          .on_click((_e, cx) => this.openSession(s.id, cx))
+          .children([
+            div().w(118).flex_none().text_color(t.dim).child(s.start),
+            div().w(140).flex_none().truncate().text_color(t.muted).child(base(s.project)),
+            v_flex().flex_1().min_w(0).children([div().truncate().child(s.title + (s.archived ? "  (archived)" : "")),
+              on("sessions.model") && s.skills?.length ? div().truncate().text_size(11).text_color(t.muted).child(s.skills.map((k) => "/" + k).join("  ")) : null,
+              ...(hits[s.id] || []).slice(0, 2).map((x) => div().truncate().text_size(11).text_color(t.dim).child(x))].filter(Boolean)),
+            on("sessions.model") ? div().w(110).flex_none().truncate().text_color(t.muted).child((s.model || "").replace(/^claude-/, "")) : null,
+            div().w(48).flex_none().text_right().text_color(t.muted).child(dur(s.durationSec)),
+            div().w(64).flex_none().text_right().child(usd(s.cost)),
+            div().w(70).flex_none().text_right().text_color(s.errors ? t.blocked : t.dim).child(s.errors ? `${s.errors} failed` : plural(s.tools, "tool")),
+            div().w(56).flex_none().text_right().text_color(t.dim).child(s.notes ? plural(s.notes, "note") : ""),
+          ]))),
+      rows.length ? null : empty(t, "No sessions match. Clear the filter to see all."),
+    ].filter(Boolean));
+  }
+
+  // ---- Session: timeline, notes, topics, related
+
+  session(t, cx) {
+    const d = this.detail;
+    if (!d) return empty(t, this.tab === "Session" && this.sessions ? "Pick a session on the Sessions tab." : "Loading…");
+    if (d.error) return empty(t, d.error);
+    const sm = d.summary, s = d.session;
+    const side = v_flex().w(280).flex_none().gap(6).children([
+      btn("resume", "Resume in a new tab", true, () => run("tab.new", { name: sm.title.slice(0, 30), folder: s.Project, argv: ["claude", "--resume", s.ID] })),
+      on("view.explore") && on("explore.compare") ? btn("cmp-add", this.cmp.includes(sm.id) ? "In compare" : `Compare (${this.cmp.length}/2)`, this.cmp.includes(sm.id), (_e, cx) => this.addCompare(sm.id, cx)) : null,
+      head3("Vault notes"),
+      ...(d.notes.length ? d.notes.map((n, i) => v_flex().id(`note-${i}`).cursor_pointer().on_click((_e, cx) => this.openNote(n.id, cx)).children([
+        h_flex().gap(6).children([div().text_color(t.accent).child(n.title), div().text_size(11).text_color(t.dim).child(n.kind === "touched" ? "touched" : "topic match")]),
+        div().text_size(11).text_color(t.dim).truncate().child(`${n.vault}/${n.rel}`),
+      ])) : [div().text_color(t.dim).child("No vault notes linked")]),
+      ...(on("session.related") ? [head3("Topics"),
+      div().text_color(t.muted).child((d.topics || []).join("  ") || "None"),
+      head3("Related sessions")] : []),
+      ...(!on("session.related") ? [] : d.related.length ? d.related.map((r) => div().id(`rel-${r.id}`).cursor_pointer().text_color(t.accent).on_click((_e, cx) => this.openSession(r.id, cx)).child(`${r.title}  `).child(div().text_color(t.dim).text_size(11).child(r.start))) : [div().text_color(t.dim).child("None share a note")]),
+    ].filter(Boolean));
+    return v_flex().id("session").size_full().overflow_y_scrollbar().p(20).gap(6).children([
+      div().text_size(20).font_semibold().child(sm.title),
+      div().text_color(t.muted).child(`${base(sm.project)}   ${sm.start}   ${dur(sm.durationSec)}   ${usd(sm.cost)}   ${tok(sm.tokens)} tokens   ${Math.round(sm.cacheHit * 100)}% cache hits`),
+      on("session.context") ? contextChart(t, s.Turns || [], d.turnCost || [], on("session.replay") ? this.tl.replay : 1) : null,
+      on("session.replay") ? this.replayBar(t, d) : null,
+      h_flex().gap(28).items_start().pt(10).children([v_flex().flex_1().min_w(0).children([
+        div().id("showtools").cursor_pointer().pb(6).text_color(t.accent).on_click((_e, cx) => this.tl.showTools(cx)).child(`${this.tl.tools ? "Hide" : "Show"} tool calls (${(s.Tools || []).length})`),
+        ...timeline(t, s, this.tl, this.tl.limit, on("session.cost") ? d.promptCost : null, this.replayCut(d))]), side]),
+    ].filter(Boolean));
+  }
+
+  // ---- Live: sessions written to in the last 30 minutes
+
+  liveView(t, cx) {
+    const rows = this.live;
+    if (!rows) return empty(t, this.liveErr ? `csviz failed: ${this.liveErr}` : "Reading running sessions…");
+    const fresh = rows.filter((r) => !r.imported).length;
+    return v_flex().id("live").size_full().overflow_y_scrollbar().p(20).gap(10).children([
+      div().text_color(t.muted).child("Sessions written to in the last 30 minutes, updated every 3 seconds."),
+      h_flex().gap(10).items_center().children([
+        btn("rebuild", "Import and rebuild graph", true, (_e, cx) => { this.tab = "Graph"; this.load(cx); }),
+        div().text_color(t.dim).child(fresh ? `${plural(fresh, "session")} not imported yet.` : "All of these are imported."),
+      ]),
+      ...(rows.length ? rows.map((r) => v_flex().id(`live-${r.id}`).px(12).py(8).rounded(6).bg(t.raised).border_l(3).border_color(r.idleSec < 90 ? t.accent : t.border)
+        .cursor_pointer().on_click((_e, cx) => r.imported && this.openSession(r.id, cx)).children([
+          h_flex().gap(10).children([div().font_semibold().child(r.idleSec < 90 ? "● Working" : `Idle ${dur(r.idleSec)}`), div().flex_1().truncate().child(r.title), div().text_color(t.dim).child(base(r.project))]),
+          div().text_size(12).text_color(t.muted).child(`${usd(r.cost)}   ${tok(r.tokens)} tokens   ${r.turns} turns   ${plural(r.tools, "tool call")}   started ${r.start.slice(11)}   last write ${r.active}${on("live.burn") ? burn(r) : ""}`),
+          r.lastPrompt ? div().truncate().child(r.lastPrompt) : null,
+          r.lastTool ? div().truncate().text_size(12).text_color(t.dim).child(r.lastTool) : null,
+        ].filter(Boolean))) : [empty(t, "No session is running. Start Claude Code and it shows up here within a few seconds.")]),
+    ]);
+  }
+
+  // ---- Cost
+
+  cost(t) {
+    const st = this.stats, byDay = st.byDay || [];
+    const total = byDay.reduce((a, d) => a + d.Cost, 0);
+    const u = byDay.reduce((a, d) => { for (const k in d.Usage) a[k] = (a[k] || 0) + d.Usage[k]; return a; }, {});
+    const hit = (u.CacheRead || 0) / ((u.Input || 0) + (u.CacheRead || 0) + (u.CacheWrite5m || 0) + (u.CacheWrite1h || 0) || 1);
+    const byProject = [...(st.byProject || [])].sort((a, b) => b.Cost - a.Cost);
+    return v_flex().id("cost").size_full().overflow_y_scrollbar().p(20).gap(8).children([
+      h_flex().gap(40).children([figure(t, "Total cost", usd(total)), figure(t, "Output tokens", tok(u.Output || 0)), figure(t, "Input served from cache", Math.round(hit * 100) + "%")]),
+      ...(on("cost.day") ? [head3("Cost per day, last 30 days with sessions"), bars(t, byDay.slice(-30).map((d) => [d.Key, d.Cost]), usd)] : []),
+      ...(on("cost.cache") ? [head3("Input served from cache, per day"), bars(t, byDay.slice(-30).map((d) => [d.Key, cacheHit(d.Usage)]), (v) => Math.round(v * 100) + "%")] : []),
+      ...(on("cost.hours") && st.hours ? [head3("Cost by hour of the week"), hoursMap(t, st.hours)] : []),
+      ...(on("cost.project") ? [head3("Cost per project"), bars(t, byProject.map((d) => [base(d.Key), d.Cost]), usd)] : []),
+      ...(on("cost.model") ? [head3("Cost per model"), bars(t, (st.byModel || []).map((d) => [`${d.Key.replace(/^claude-/, "")} · ${plural(d.Sessions, "session")}`, d.Cost]), usd)] : []),
+      ...(on("cost.prompts") ? [head3("Most expensive prompts"), div().text_color(t.dim).child("Each prompt's cost covers every turn until your next prompt, subagents included."),
+        ...(st.topPrompts || []).slice(0, 15).map((p, i) => h_flex().id(`tp-${i}`).gap(14).px(8).py(4).rounded(4).hover((x) => x.bg(t.hover)).cursor_pointer()
+          .on_click((_e, cx) => this.openSession(p.Session, cx))
+          .children([div().w(64).text_right().child(usd(p.Cost)), div().flex_1().truncate().child(p.Text), div().w(118).text_color(t.dim).child(p.Time)]))] : []),
+      on("cost.top") ? head3("Most expensive sessions") : null,
+      ...(on("cost.top") ? st.top || [] : []).map((s) => h_flex().id(`top-${s.id}`).gap(14).px(8).py(4).rounded(4).hover((x) => x.bg(t.hover)).cursor_pointer()
+        .on_click((_e, cx) => this.openSession(s.id, cx))
+        .children([div().w(64).text_right().child(usd(s.cost)), div().flex_1().truncate().child(s.title), div().w(140).truncate().text_color(t.muted).child(base(s.project)), div().w(118).text_color(t.dim).child(s.start)])),
+      st.unpriced?.length ? div().text_color(t.dim).child(`No price for ${st.unpriced.join(", ")}. Counted as $0; add them under [pricing] in config.toml.`) : null,
+    ].filter(Boolean));
+  }
+
+  // ---- Tools
+
+  tools(t) {
+    const st = this.stats;
+    return v_flex().id("tools").size_full().overflow_y_scrollbar().p(20).gap(4).children([
+      head3("Tool calls"),
+      h_flex().gap(14).px(8).text_size(12).text_color(t.dim).children([div().flex_1().child("Tool"), div().w(70).text_right().child("Calls"), div().w(90).text_right().child("Failed"), div().w(90).text_right().child("Median time")]),
+      ...(st.tools || []).map((x) => h_flex().gap(14).px(8).py(3).border_b(1).border_color(t.border).children([
+        div().flex_1().child(x.Name), div().w(70).text_right().child(String(x.Calls)),
+        div().w(90).text_right().text_color(x.Errors ? t.blocked : t.dim).child(x.Errors ? `${x.Errors} (${Math.round((100 * x.Errors) / x.Calls)}%)` : "0"),
+        div().w(90).text_right().text_color(t.muted).child((x.Median / 1e9).toFixed(1) + "s"),
+      ])),
+      ...(on("tools.flow") ? [head3("Tool flow: which tool follows which"), bars(t, (st.flow || []).slice(0, 15).map((f) => [`${f.From} → ${f.To}`, f.N]), String)] : []),
+      on("tools.skills") ? head3("Skills and slash commands") : null,
+      ...(!on("tools.skills") ? [] : (st.skills || []).length ? [
+        h_flex().gap(14).px(8).text_size(12).text_color(t.dim).children([div().flex_1().child("Skill"), div().w(70).text_right().child("Sessions"), div().w(90).text_right().child("Cost"), div().w(90).child("Last run")]),
+        ...st.skills.slice(0, 50).map((k) => h_flex().id(`sk-${k.Name}`).gap(14).px(8).py(3).border_b(1).border_color(t.border).hover((x) => x.bg(t.hover)).cursor_pointer()
+          .on_click((_e, cx) => { this.filter.set_value(k.Name); this.tab = "Sessions"; cx.notify(); })
+          .children([div().flex_1().truncate().child("/" + k.Name), div().w(70).text_right().child(String(k.Sessions)), div().w(90).text_right().child(usd(k.Cost)), div().w(90).text_color(t.dim).child(k.Last)])),
+      ] : [empty(t, "No session ran a skill or slash command.")]),
+      !on("tools.bash") ? null : h_flex().gap(28).items_start().children([
+        v_flex().flex_1().min_w(0).children([head3("Most-run shell commands"), bars(t, (st.bash || []).map((c) => [c.Key, c.N]), String)]),
+        v_flex().flex_1().min_w(0).children([head3("Most-touched files"), bars(t, (st.files || []).map((c) => [c.Key.split("/").slice(-2).join("/"), c.N]), String)]),
+      ]),
+    ].filter(Boolean));
+  }
+
+  // ---- Session replay: a bar to drag; the timeline and chart stop at that moment
+
+  replayBar(t, d) {
+    const f = this.tl.replay, [t0, t1] = span(d), T = t0 + f * (t1 - t0);
+    const turns = d.session.Turns || [];
+    let n = 0, cost = 0;
+    turns.forEach((x, i) => { if (Date.parse(x.Time) <= T) { n++; cost += d.turnCost?.[i] || 0; } });
+    const at = (x, cx) => { this.tl.replay = Math.min(1, Math.max(0, x)); cx.notify(); };
+    return h_flex().gap(10).items_center().pt(6).children([
+      div().text_color(t.muted).child("Replay"),
+      div().id("replay").relative().flex_1().h(14).rounded(7).bg(t.raised).cursor_pointer()
+        .on_size_change((size) => { this.rsize = size; })
+        .on_mouse_down("left", (e, cx) => {
+          const w = this.rsize?.width || 1, x = (e.local_position?.x ?? 0) / w;
+          this.scrub = { x: e.position.x, f: x, w }; at(x, cx);
+        })
+        .on_window_mouse_move((e, cx) => {
+          if (!this.scrub) return;
+          if (e.pressed_button !== "left") { this.scrub = null; return; }
+          at(this.scrub.f + (e.position.x - this.scrub.x) / this.scrub.w, cx);
+        })
+        .on_window_mouse_up("left", () => { this.scrub = null; })
+        .child(div().absolute().top(0).left(0).h_full().rounded(7).bg(t.accent).w(`${f * 100}%`)),
+      div().w(220).flex_none().text_color(t.dim).child(f < 1 ? `${hms(new Date(T).toISOString())}: ${plural(n, "turn")}, ${usd(cost)} so far` : "Whole session"),
+      f < 1 ? btn("replay-end", "Whole session", false, (_e, cx) => at(1, cx)) : null,
+    ].filter(Boolean));
+  }
+
+  replayCut(d) {
+    if (!on("session.replay") || this.tl.replay >= 1) return Infinity;
+    const [t0, t1] = span(d);
+    return t0 + this.tl.replay * (t1 - t0);
+  }
+
+  // ---- Explore: projects over time, and two sessions side by side
+
+  addCompare(id, cx) {
+    this.cmp = this.cmp.includes(id) ? this.cmp.filter((x) => x !== id) : [...this.cmp, id].slice(-2);
+    this.cmpData = null;
+    cx.notify();
+    if (this.cmp.length < 2) return;
+    const ids = this.cmp.slice();
+    cx.spawn(async (cx) => {
+      try {
+        const out = JSON.parse(await this.csviz(["json", ...ids.map((x) => "/api/session?id=" + encodeURIComponent(x))]));
+        if (ids.join() === this.cmp.join()) this.cmpData = out;
+      } catch (e) { this.cmpData = { error: String(e.message) }; }
+      cx.notify();
+    });
+  }
+
+  explore(t) {
+    const lanes = on("explore.lanes") ? [head3("Projects over time"), div().text_color(t.dim).child("One row per project; each bar is a session, as long as it ran and darker the more it cost. Click one to open it."),
+      h_flex().gap(4).children([[30, "30 days"], [90, "90 days"], [365, "Year"], [0, "Everything"]].map(([v, l]) => btn(`ld-${v}`, l, this.laneDays === v, (_e, cx) => { this.laneDays = v; cx.notify(); }))),
+      swimlanes(t, this.sessions, this.laneDays, (id, cx) => this.openSession(id, cx))] : [];
+    const recent = this.sessions.slice(0, 12);
+    const d = this.cmpData;
+    const cmp = on("explore.compare") ? [head3("Compare two sessions"),
+      div().text_color(t.dim).child(`Add sessions with "Compare" on a session, or from the recent ones below. ${this.cmp.length}/2 picked.`),
+      ...recent.map((s) => h_flex().id(`cr-${s.id}`).gap(14).px(8).py(3).rounded(4).hover((x) => x.bg(t.hover)).children([
+        div().w(118).flex_none().text_color(t.dim).child(s.start), div().flex_1().truncate().child(s.title),
+        btn(`ca-${s.id}`, this.cmp.includes(s.id) ? "Picked" : "Compare", this.cmp.includes(s.id), (_e, cx) => this.addCompare(s.id, cx)),
+      ])),
+      d?.error ? empty(t, d.error) : d ? compareTable(t, d, (id, cx) => this.openSession(id, cx)) : this.cmp.length === 2 ? empty(t, "Loading…") : null] : [];
+    return v_flex().id("explore").size_full().overflow_y_scrollbar().p(20).gap(6).children(
+      [...lanes, ...cmp].filter(Boolean).length ? [...lanes, ...cmp].filter(Boolean) : [empty(t, "Every Explore section is hidden. Turn them on in Settings.")]);
+  }
+
+  // ---- Insights: what csviz suggests changing
+
+  insights(t) {
+    const st = this.stats, allow = (st.allow || []).map((a) => a.Rule);
+    const row = (id, cells) => h_flex().id(id).gap(14).px(8).py(3).border_b(1).border_color(t.border).children(cells);
+    return v_flex().id("insights").size_full().overflow_y_scrollbar().p(20).gap(4).children([
+      ...(on("insights.repeats") ? [head3("Prompts worth a skill"), div().text_color(t.dim).child("Prompts that start the same way, typed 3 or more times in 2 or more sessions."),
+        ...((st.repeats || []).length ? st.repeats.map((r, i) => row(`rp-${i}`, [div().w(260).flex_none().truncate().child(r.Key + "…"), div().w(60).text_right().child(String(r.N)),
+          div().flex_1().truncate().text_size(12).text_color(t.dim).child(r.Examples.join("  ·  "))])) : [empty(t, "Nothing repeats often enough yet.")])] : []),
+      ...(on("insights.allow") ? [head3("Permission allowlist"), div().text_color(t.dim).child("Read-only commands you run often that ~/.claude/settings.json does not allow. Copy them into permissions.allow."),
+        ...(allow.length ? [...st.allow.map((a, i) => row(`al-${i}`, [div().flex_1().child(a.Rule), div().w(70).text_right().child(String(a.N))])),
+          btn("copy-allow", "Copy the list", true, (_e, cx) => cx.write_to_clipboard(JSON.stringify(allow, null, 2)))] : [empty(t, "Every read-only command you run often is allowed already.")])] : []),
+      ...(on("insights.failures") ? [head3("Failing tool calls"),
+        ...((st.failures || []).length ? st.failures.map((f, i) => row(`fl-${i}`, [div().w(70).text_right().text_color(t.blocked).child(String(f.N)), div().w(220).flex_none().truncate().child(`${f.Tool} ${f.Key}`),
+          div().flex_1().truncate().text_size(12).text_color(t.dim).child(f.Error || "")])) : [empty(t, "No tool call failed.")])] : []),
+    ]);
+  }
+
+  // ---- Graph: positions come from csviz; scroll zooms, drag pans, click selects
+
+  graphView(t, cx) {
+    const g = this.graph, P = pal();
+    const z = Number(settings()?.zoom) || 1; // sizes and event positions are window px
+    const W = (this.csize?.width ?? this.size.width) / z, H = (this.csize?.height ?? this.size.height - 80) / z;
+    const k = (Math.min(W, H) / 1100) * this.view.s;
+    const px = (n) => W / 2 + this.view.ox + n.x * k, py = (n) => H / 2 + this.view.oy + n.y * k;
+    const typed = (id) => this.types.has(g.byId[id]?.type);
+    let shownEdges = g.edges.filter((e) => (this.kinds.has(e.kind) || e.kind === "topic" || e.kind === "project") && typed(e.s) && typed(e.t));
+    const linked = new Set(shownEdges.flatMap((e) => [e.s, e.t]));
+    // Min links: notes and topics need that many visible edges (one pass, like the desktop UI)
+    const deg = {};
+    for (const e of shownEdges) { deg[e.s] = (deg[e.s] || 0) + 1; deg[e.t] = (deg[e.t] || 0) + 1; }
+    let shown = g.nodes.filter((n) => this.types.has(n.type) && (n.type === "session" || (deg[n.id] || 0) >= (n.type === "project" ? 1 : this.minLinks)));
+    const kept = new Set(shown.map((n) => n.id));
+    shownEdges = shownEdges.filter((e) => kept.has(e.s) && kept.has(e.t));
+    // Find: matches and their neighbours stand out; "Hide the rest" drops everything else
+    const q = this.find.value().trim().toLowerCase();
+    const hit = q ? new Set(shown.filter((n) => `${n.label} ${n.project || ""} ${n.vault || ""}`.toLowerCase().includes(q)).map((n) => n.id)) : null;
+    const around = (ids) => new Set([...ids, ...shownEdges.filter((e) => ids.has(e.s) || ids.has(e.t)).flatMap((e) => [e.s, e.t])]);
+    if (hit && this.hideRest) {
+      const keep = around(hit);
+      shown = shown.filter((n) => keep.has(n.id)); shownEdges = shownEdges.filter((e) => keep.has(e.s) && keep.has(e.t));
+    }
+    const sel = this.selected && g.byId[this.selected];
+    const near = sel ? around(new Set([sel.id])) : hit ? around(hit) : new Set();
+    const lit = sel || hit;
+    const lines = (es) => {
+      if (!es.length) return null;
+      const b = PathBuilder.stroke(1);
+      for (const e of es) b.move_to(px(g.byId[e.s]), py(g.byId[e.s])).line_to(px(g.byId[e.t]), py(g.byId[e.t]));
+      return window.paint_path(b.build(), es === hot ? t.accent : t.border).absolute().top(0).left(0).size_full();
+    };
+    const hot = lit ? shownEdges.filter((e) => sel ? e.s === sel.id || e.t === sel.id : hit.has(e.s) || hit.has(e.t)) : [];
+    const cold = this.quiet ? [] : lit ? shownEdges.filter((e) => !hot.includes(e)) : shownEdges;
+    const nodes = shown.map((n) => {
+      const r = n.type === "session" ? 4 + Math.min(n.cost || 0, 50) / 5 : n.type === "project" ? 7 : 4;
+      const dim = lit && !near.has(n.id);
+      return div().id(`g-${n.id}`).absolute().left(px(n) - r).top(py(n) - r).w(2 * r).h(2 * r).rounded(n.type === "note" ? 2 : r)
+        .bg(P[n.type]).opacity(dim ? 0.15 : 1).cursor_pointer().tooltip(n.label)
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((e, cx) => {
+          cx.stop_propagation();
+          if (e.click_count >= 2) return n.type === "session" ? this.openSession(n.id.slice(2), cx) : n.type === "note" ? this.openNote(n.id, cx) : null;
+          this.selected = n.id; cx.notify();
+        });
+    });
+    const named = (n) => this.labels === "all" || (this.labels === "some" && this.view.s > 2.5 && n.type !== "topic");
+    const labels = shown.filter((n) => (sel ? near.has(n.id) : hit ? hit.has(n.id) : false) || named(n)).slice(0, 400).map((n) =>
+      div().absolute().left(px(n) + 8).top(py(n) - 8).text_size(11).text_color(t.foreground).whitespace_nowrap().child(n.label.slice(0, 48)));
+    const canvas = div().id("canvas").relative().flex_1().overflow_hidden().bg(t.canvas)
+      .on_size_change((size, cx) => { this.csize = size; cx.notify(); })
+      .on_scroll_wheel((e, cx) => {
+        const f = Math.exp(e.delta.y * 0.003) /* GPUI: wheel up is +y, zoom in */, lx = (e.local_position?.x ?? W * z / 2) / z - W / 2, ly = (e.local_position?.y ?? H * z / 2) / z - H / 2;
+        const s = Math.min(20, Math.max(0.3, this.view.s * f)), ff = s / this.view.s;
+        this.view = { s, ox: lx - (lx - this.view.ox) * ff, oy: ly - (ly - this.view.oy) * ff };
+        cx.notify();
+      })
+      .on_mouse_down("left", (e, cx) => { this.drag = { x: e.position.x, y: e.position.y, ox: this.view.ox, oy: this.view.oy, moved: false }; })
+      .on_window_mouse_move((e, cx) => {
+        if (!this.drag) return;
+        if (e.pressed_button !== "left") { this.drag = null; return; }
+        this.view = { ...this.view, ox: this.drag.ox + (e.position.x - this.drag.x) / z, oy: this.drag.oy + (e.position.y - this.drag.y) / z };
+        this.drag.moved = true;
+        cx.notify();
+      })
+      .on_window_mouse_up("left", (_e, cx) => {
+        if (this.drag && !this.drag.moved && this.selected) { this.selected = null; cx.notify(); }
+        this.drag = null;
+      })
+      .children([lines(cold), lines(hot), ...nodes, ...labels].filter(Boolean));
+    const legend = h_flex().gap(14).px(12).py(6).text_size(12).text_color(t.muted).flex_none().children([
+      ...TYPES.map(([k, l]) => h_flex().id(`type-${k}`).gap(5).px(6).py(2).rounded(5).items_center().cursor_pointer().hover((s) => s.bg(t.hover))
+        .text_color(this.types.has(k) ? t.foreground : t.dim)
+        .on_click((_e, cx) => { this.types.has(k) ? this.types.delete(k) : this.types.add(k); cx.notify(); })
+        .children([div().w(9).h(9).rounded(k === "note" ? 2 : 5).bg(this.types.has(k) ? P[k] : t.border), div().child(l)])),
+      div().flex_1(),
+      div().text_color(t.dim).child(sel ? `${sel.label}: double-click to open` : hit ? `${plural(hit.size, "match")} for “${q}”` : "Click a type to hide it. Scroll to zoom, drag to pan, double-click to open."),
+    ]);
+    const filters = h_flex().gap(4).px(12).py(6).flex_none().border_b(1).border_color(t.border).children([
+      ...KINDS.map(([k, l]) => btn(`k-${k}`, l, this.kinds.has(k), (_e, cx) => { this.kinds.has(k) ? this.kinds.delete(k) : this.kinds.add(k); cx.notify(); })),
+      div().flex_1(),
+      div().w(200).child(field(t, this.find)),
+      btn("min-links", `Min links ${this.minLinks}`, this.minLinks > 1, (_e, cx) => { this.minLinks = { 1: 2, 2: 3, 3: 5, 5: 1 }[this.minLinks]; cx.notify(); }),
+      btn("labels", `Labels: ${this.labels}`, this.labels !== "none", (_e, cx) => { this.labels = { none: "some", some: "all", all: "none" }[this.labels]; cx.notify(); }),
+      btn("quiet", "Lines on click only", this.quiet, (_e, cx) => { this.quiet = !this.quiet; cx.notify(); }),
+      btn("hide-rest", "Hide the rest", !!this.hideRest, (_e, cx) => { this.hideRest = !this.hideRest; cx.notify(); }),
+      btn("fit", "Fit", false, (_e, cx) => { this.view = { ox: 0, oy: 0, s: 1 }; cx.notify(); }),
+    ]);
+    return v_flex().size_full().children([filters, canvas, legend]);
+  }
+
+  // ---- Settings: shared with every csviz front end through config.toml
+
+  settingsView(t, cx) {
+    const s = this.prefs, off = s.pinned;
+    const seg = (key, opts) => h_flex().gap(2).children(opts.map(([v, l]) => btn(`${key}-${v}`, l, (s[key] || opts[0][0]) === v, (_e, cx) => this.save({ [key]: v }, cx))));
+    const row = (state, id, label, click) => h_flex().gap(8).items_center().children([div().flex_1().child(field(t, state)), btn(id, label, true, click)]);
+    return v_flex().id("settings").size_full().overflow_y_scrollbar().p(20).gap(8).max_w(720).children([
+      div().text_size(18).font_semibold().child("Settings"),
+      div().text_color(t.muted).child(`Saved to ${s.configPath} and shared by the terminal UI, the desktop app, the browser view and this mod.`),
+      head3("Appearance"), seg("theme", [["system", "Follow Herdr"], ["light", "Light"], ["dark", "Dark"]]),
+      head3("Colours"), seg("palette", [["csviz", "csviz"], ["omatic", "Omatic"]]),
+      head3("Obsidian vaults"),
+      off ? div().text_color(t.dim).child("csviz was started with --vault or --projects, so vaults and the projects folder can't change here.") : null,
+      ...s.vaults.map((v, i) => h_flex().gap(10).px(10).py(6).rounded(6).bg(t.raised).items_center().children([
+        div().flex_1().child(v.path + (v.found ? "" : "  (not found on this machine)")), btn(`rm-${i}`, "Remove", false, (_e, cx) => this.removeVault(v.path, cx)),
+      ])),
+      s.vaults.length ? null : div().text_color(t.dim).child("No vaults linked yet. Link one to see which sessions touched which notes."),
+      h_flex().gap(8).items_center().children([
+        div().flex_1().child(field(t, this.vaultPath)),
+        btn("add-path", "Link vault", true, (_e, cx) => this.addVault(this.vaultPath.value(), cx)),
+        btn("pick", "Choose folder…", false, (_e, cx) => cx.spawn(async (cx) => { const p = await pickFolder({ prompt: "Choose an Obsidian vault" }); if (p) this.addVault(p, cx); })),
+      ]),
+      head3("Show"),
+      div().text_color(t.dim).child("Views and sections every csviz front end shows. Click one to hide or show it."),
+      ...[...new Set((s.features || []).map((f) => f.view))].map((v) => h_flex().gap(4).flex_wrap().items_center().children([
+        div().w(80).flex_none().text_color(t.muted).child(v),
+        ...s.features.filter((f) => f.view === v).map((f) => btn(`feat-${f.id}`, f.label, !s.hide.includes(f.id), (_e, cx) =>
+          this.save({ hide: s.hide.includes(f.id) ? s.hide.filter((x) => x !== f.id) : [...s.hide, f.id] }, cx))),
+      ])),
+      head3("Hidden skills"),
+      div().text_color(t.dim).child("Sessions that ran any of these skills or slash commands are left out everywhere. Separate names with commas."),
+      row(this.skills, "save-skills", "Save skills", (_e, cx) => this.saveSkills(cx)),
+      head3("Claude Code projects folder"),
+      row(this.projects, "save-projects", "Save folder", (_e, cx) => this.save({ projects: this.projects.value().trim() }, cx)),
+      head3("Open notes with"), seg("viewer", [["obsidian", "Obsidian"], ["system", "System default app"], ["command", "A command"]]),
+      ...(s.viewer === "command" ? [
+        div().text_color(t.dim).child("{path} is replaced by the note's full path. $VARIABLES are expanded; no shell runs."),
+        row(this.viewerCmd, "save-viewer", "Save command", (_e, cx) => this.save({ viewer_cmd: this.viewerCmd.value().trim() }, cx)),
+        h_flex().gap(4).children(VIEWERS.map(([l, c], i) => btn(`vc-${i}`, l, s.viewer_cmd === c, (_e, cx) => this.save({ viewer_cmd: c }, cx)))),
+      ] : []),
+      head3("Diagnostic logs"),
+      div().text_color(t.dim).child(`For troubleshooting. Written to ${s.logPath || "csviz.log next to the archive"}; leave them off otherwise.`),
+      h_flex().gap(4).children(DEBUG.map(([k, l]) => btn(`dbg-${k}`, l, s.debug.includes(k), (_e, cx) =>
+        this.save({ debug: s.debug.includes(k) ? s.debug.filter((x) => x !== k) : [...s.debug, k] }, cx)))),
+      this.notice ? div().pt(6).text_color(t.muted).child(this.notice) : null,
+    ].filter(Boolean));
+  }
+}
+
+// ---- pieces
+
+function indexGraph(els) {
+  const nodes = [], edges = [], byId = {};
+  for (const { data: d } of els) {
+    if (d.source) edges.push({ s: d.source, t: d.target, kind: d.kind });
+    else { nodes.push(d); byId[d.id] = d; }
+  }
+  return { nodes, edges, byId };
+}
+
+function btn(id, label, on, click) {
+  const t = look();
+  return div().id(id).px(9).py(3).rounded(5).cursor_pointer().whitespace_nowrap()
+    .bg(on ? t.selected : t.surface).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover))
+    .on_click(click).child(label);
+}
+
+function field(t, state) {
+  return div().px(8).py(4).rounded(5).border(1).border_color(t.input).bg(t.background).child(Input.new(state).w_full());
+}
+
+const empty = (t, text) => div().p(24).text_color(t.dim).child(text);
+const head3 = (text) => div().pt(14).pb(2).font_semibold().child(text);
+const figure = (t, label, value) => v_flex().children([div().text_size(12).text_color(t.dim).child(label), div().text_size(30).child(value)]);
+
+function bars(t, data, fmt) {
+  const max = Math.max(1e-9, ...data.map((d) => d[1]));
+  return v_flex().gap(2).children(data.map(([label, v]) => h_flex().gap(10).items_center().children([
+    div().w(170).flex_none().truncate().text_color(t.muted).child(label),
+    div().flex_1().child(div().h(9).rounded(3).bg(pal().session).w(`${Math.max(0.5, (100 * v) / max)}%`)),
+    div().w(70).flex_none().text_right().child(fmt(v)),
+  ])));
+}
+
+// span: a session's time range in ms, from its first to last turn (or start to end)
+function span(d) {
+  const ts = (d.session.Turns || []).map((x) => Date.parse(x.Time));
+  return ts.length > 1 ? [ts[0], Math.max(ts.at(-1), ts[0] + 1)] : [Date.parse(d.session.Start), Math.max(Date.parse(d.session.End), Date.parse(d.session.Start) + 1)];
+}
+
+// contextChart: tokens sent per turn as a filled area, cost so far as a line; frac < 1 adds the replay marker.
+// Coordinates are percentages of the box, so it needs no measuring.
+function contextChart(t, turns, tc, frac) {
+  if (turns.length < 2) return null;
+  const ts = turns.map((x) => Date.parse(x.Time)), t0 = ts[0], sp = Math.max(1, ts.at(-1) - t0);
+  const ctx = turns.map((x) => x.Usage.Input + x.Usage.CacheRead + x.Usage.CacheWrite5m + x.Usage.CacheWrite1h);
+  let run = 0; const cum = tc.map((c) => (run += c));
+  const mx = Math.max(1, ...ctx), mc = Math.max(1e-9, run);
+  const X = (i) => `${(100 * (ts[i] - t0)) / sp}%`, Y = (v, m) => `${100 - (92 * v) / m}%`;
+  const area = PathBuilder.fill().move_to("0%", "100%");
+  ts.forEach((_, i) => area.line_to(X(i), Y(ctx[i], mx)));
+  area.line_to("100%", "100%").close();
+  const line = PathBuilder.stroke(2);
+  ts.forEach((_, i) => (i ? line.line_to(X(i), Y(cum[i] || 0, mc)) : line.move_to(X(i), Y(cum[i] || 0, mc))));
+  const P = pal(), layer = (b, c) => window.paint_path(b.build(), c).absolute().top(0).left(0).size_full();
+  const layers = [layer(area, P.ramp[0]), layer(line, P.note)];
+  if (frac < 1) layers.push(layer(PathBuilder.stroke(1).move_to(`${frac * 100}%`, "0%").line_to(`${frac * 100}%`, "100%"), t.foreground));
+  return v_flex().gap(4).pt(10).children([
+    div().relative().w_full().h(110).rounded(6).bg(t.raised).overflow_hidden().children(layers),
+    h_flex().gap(16).text_size(11).text_color(t.dim).children([div().child(`Shaded: context sent per turn, peak ${tok(mx)} tokens`), div().child(`Line: cost so far, ${usd(run)}`)]),
+  ]);
+}
+
+// hoursMap: weekday rows (Monday first) by hour, shaded by cost
+function hoursMap(t, h) {
+  const names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], mx = Math.max(1e-9, ...h.Cost.flat());
+  return v_flex().gap(2).children([1, 2, 3, 4, 5, 6, 0].map((d) => h_flex().gap(2).items_center().children([
+    div().w(34).text_size(11).text_color(t.dim).child(names[d]),
+    ...h.Cost[d].map((c, hr) => div().id(`h-${d}-${hr}`).w(12).h(12).rounded(2).bg(c ? pal().ramp[Math.ceil((4 * c) / mx) - 1] : t.raised)
+      .tooltip(`${names[d]} ${hr}:00: ${usd(c)}, ${plural(h.Turns[d][hr], "turn")}`)),
+  ])));
+}
+
+// swimlanes: one row per project, one bar per session placed by start and length (percentages of the range)
+function swimlanes(t, sessions, days, open) {
+  const at = (s) => Date.parse(s.start.replace(" ", "T")), now = Date.now();
+  const from = days ? now - days * 864e5 : Math.min(now - 864e5, ...sessions.map(at));
+  const ss = sessions.filter((s) => at(s) >= from).slice(0, 1500); // ponytail: capped so render stays cheap
+  if (!ss.length) return empty(t, "No sessions in this range.");
+  const n = {}; for (const s of ss) n[s.project] = (n[s.project] || 0) + 1;
+  const projs = Object.keys(n).sort((a, b) => n[b] - n[a]), mc = Math.max(1e-9, ...ss.map((s) => s.cost)), sp = now - from;
+  return v_flex().gap(2).children(projs.map((p) => h_flex().gap(8).items_center().children([
+    div().w(140).flex_none().truncate().text_size(12).text_color(t.muted).child(base(p)),
+    div().relative().flex_1().h(18).border_b(1).border_color(t.border).children(ss.filter((s) => s.project === p).map((s) =>
+      div().id(`ln-${s.id}`).absolute().top(3).h(12).rounded(2).cursor_pointer()
+        .left(`${(100 * (at(s) - from)) / sp}%`).w(`${Math.max(0.3, (100 * s.durationSec * 1000) / sp)}%`)
+        .bg(pal().ramp[Math.max(1, Math.ceil((4 * s.cost) / mc)) - 1]).tooltip(`${s.title}: ${s.start}, ${dur(s.durationSec)}, ${usd(s.cost)}`)
+        .on_click((_e, cx) => open(s.id, cx)))),
+  ])));
+}
+
+// compareTable: two /api/session answers side by side
+function compareTable(t, [a, b], open) {
+  const tools = (d) => { const m = {}; for (const x of d.session.Tools || []) m[x.Name] = (m[x.Name] || 0) + 1; return m; };
+  const ta = tools(a), tb = tools(b);
+  const names = [...new Set([...Object.keys(ta), ...Object.keys(tb)])].sort((x, y) => (ta[y] || 0) + (tb[y] || 0) - (ta[x] || 0) - (tb[x] || 0)).slice(0, 10);
+  const peak = (d) => tok(Math.max(0, ...(d.session.Turns || []).map((x) => x.Usage.Input + x.Usage.CacheRead + x.Usage.CacheWrite5m + x.Usage.CacheWrite1h)));
+  const prompts = (d) => (d.session.Prompts || []).length;
+  const row = (l, f, i) => h_flex().id(`cmp-${i}`).gap(14).px(8).py(3).border_b(1).border_color(t.border).children([
+    div().w(140).flex_none().text_color(t.muted).child(l), div().flex_1().min_w(0).truncate().child(String(f(a))), div().flex_1().min_w(0).truncate().child(String(f(b)))]);
+  const rows = [
+    ["Started", (d) => d.summary.start], ["Model", (d) => (d.summary.model || "").replace(/^claude-/, "")], ["Duration", (d) => dur(d.summary.durationSec)],
+    ["Cost", (d) => usd(d.summary.cost)], ["Prompts", prompts], ["Cost per prompt", (d) => usd(d.summary.cost / Math.max(1, prompts(d)))],
+    ["Turns", (d) => (d.session.Turns || []).length], ["Peak context", peak], ["Cache hits", (d) => Math.round(d.summary.cacheHit * 100) + "%"],
+    ["Tool calls", (d) => d.summary.tools], ["Failed", (d) => d.summary.errors], ["Subagents", (d) => (d.session.Subagents || []).length],
+    ["Skills", (d) => (d.summary.skills || []).map((k) => "/" + k).join(" ") || "–"], ["Notes", (d) => d.notes.length],
+    ...names.map((nm) => [nm, (d) => (d === a ? ta : tb)[nm] || 0]),
+  ];
+  return v_flex().pt(6).children([
+    h_flex().gap(14).px(8).py(4).children([div().w(140).flex_none(),
+      ...[a, b].map((d) => div().id(`co-${d.summary.id}`).flex_1().min_w(0).truncate().font_semibold().text_color(t.accent).cursor_pointer().on_click((_e, cx) => open(d.summary.id, cx)).child(d.summary.title))]),
+    ...rows.map(([l, f], i) => row(l, f, i)),
+  ]);
+}
+
+function heatmap(t, byDay, pick) {
+  const counts = Object.fromEntries(byDay.map((d) => [d.Key, d.Sessions]));
+  const max = Math.max(1, ...byDay.map((d) => d.Sessions));
+  const end = new Date(); end.setHours(0, 0, 0, 0);
+  const start = new Date(end); start.setDate(start.getDate() - 7 * 25 - end.getDay());
+  const cols = [];
+  for (let d = new Date(start); d <= end;) {
+    const col = [];
+    for (let i = 0; i < 7; i++, d.setDate(d.getDate() + 1)) {
+      if (d > end) { col.push(div().w(12).h(12)); continue; }
+      const key = ymd(d), n = counts[key] || 0;
+      const fill = n ? pal().ramp[Math.ceil((4 * n) / max) - 1] : t.raised;
+      col.push(div().id(`d-${key}`).w(12).h(12).rounded(2).bg(fill).tooltip(`${key}: ${n} session${n === 1 ? "" : "s"}`)
+        .cursor_pointer().on_click((_e, cx) => pick(key, cx)));
+    }
+    cols.push(v_flex().gap(2).children(col));
+  }
+  return h_flex().gap(2).children(cols);
+}
+
+// ui: { limit, tools: show tool calls, open: Set of expanded subagent ids, toggle(id, cx), more(cx) }. Herdr redraws a mod
+// whenever any agent changes, so only `limit` events are built and subagents start collapsed.
+// cut (ms) hides everything after that time, for the replay bar
+function timeline(t, s, ui, limit = ui.limit, pc = null, cut = Infinity) {
+  const items = [
+    ...(s.Prompts || []).map((p, i) => ({ t: p.Time, el: () => h_flex().gap(10).items_start().py(4).children([
+      div().w(60).flex_none().text_size(11).text_color(t.dim).pt(6).child(hms(p.Time)),
+      div().flex_1().min_w(0).px(10).py(6).rounded(6).bg(t.raised).border_l(3).border_color(pal().session).child(p.Text),
+      pc ? div().w(56).flex_none().pt(6).text_right().text_size(11).text_color(t.dim).child(usd(pc[i] || 0)) : null,
+    ].filter(Boolean)) })),
+    ...(ui.tools ? s.Tools || [] : []).map((c) => ({ t: c.Start, el: () => h_flex().gap(10).items_start().children([
+      div().w(60).flex_none().text_size(11).text_color(t.dim).child(hms(c.Start)),
+      h_flex().flex_1().min_w(0).gap(6).children([
+        div().flex_none().font_semibold().text_color(c.IsError ? t.blocked : t.foreground).child(c.Name),
+        div().flex_none().text_size(11).text_color(c.IsError ? t.blocked : t.dim).child((c.Duration / 1e9).toFixed(1) + "s" + (c.IsError ? ", failed" : "")),
+        div().flex_1().min_w(0).truncate().text_size(12).text_color(c.Error ? t.blocked : t.muted).child(c.Error || c.Summary || ""),
+      ]),
+    ]) })),
+    ...(s.Subagents || []).map((sub) => ({ t: sub.Start, el: () => v_flex().ml(70).pl(10).my(4).border_l(2).border_color(t.border).children([
+      div().id(`sub-${sub.ID}`).cursor_pointer().text_color(t.muted).py(2).on_click((_e, cx) => ui.toggle(sub.ID, cx))
+        .child(`${ui.open.has(sub.ID) ? "▾" : "▸"} Subagent: ${sub.Title || sub.ID} (${plural((sub.Tools || []).length, "tool call")})`),
+      ...(ui.open.has(sub.ID) ? timeline(t, sub, ui, 100) : []),
+    ]) })),
+  ].filter((i) => Date.parse(i.t) <= cut).sort((a, b) => Date.parse(a.t) - Date.parse(b.t));
+  const out = items.slice(0, limit).map((i) => i.el());
+  if (items.length > limit) {
+    out.push(limit === ui.limit
+      ? div().id("more").cursor_pointer().ml(70).py(8).text_color(t.accent).on_click((_e, cx) => ui.more(cx)).child(`Show the next ${Math.min(150, items.length - limit)} of ${items.length - limit} more events`)
+      : div().ml(70).py(4).text_color(t.dim).child(`${items.length - limit} more events in this subagent not shown`));
+  }
+  return out;
+}

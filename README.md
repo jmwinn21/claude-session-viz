@@ -1,0 +1,312 @@
+# csviz
+
+See your Claude Code sessions: what each one did, what it cost, which tools it ran, and which
+Obsidian notes it touched or is about.
+
+- `csviz` opens the terminal UI.
+- `csviz app` opens the desktop window with the same views plus a session, note and topic graph.
+- `csviz serve` serves the desktop UI at http://127.0.0.1:8765 for any browser.
+- The **Herdr mod** shows the same views inside the Herdr app.
+
+## Install
+
+Requires Go 1.27.4 or newer (older Go downloads the right toolchain itself when `GOTOOLCHAIN=auto`,
+the default) and Claude Code, whose transcripts live in `~/.claude/projects`.
+
+```sh
+git clone <repo-url> claude-session-viz && cd claude-session-viz
+make install   # builds and copies csviz to ~/.local/bin (another folder: make install BINDIR=...)
+csviz          # first run imports every session; later runs read only new ones
+```
+
+`make install` builds the desktop version when it can (macOS, or Linux with GTK and WebKit
+installed) and otherwise the static version without `csviz app`, saying so. To update later:
+`git pull && make install`.
+
+To choose the build yourself:
+
+- `make app`: everything, including the desktop window. Linux needs gtk3 and webkit2gtk-4.1 (below).
+- `make tui`: everything except the desktop window. Static binary, no system libraries, any OS.
+
+Desktop build packages on Linux:
+
+- Arch: `sudo pacman -S gtk3 webkit2gtk-4.1`
+- Debian/Ubuntu (and WSL): `sudo apt install build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev`
+- Fedora: `sudo dnf install gtk3-devel webkit2gtk4.1-devel`
+
+WSL shows the window only with WSLg (Windows 11). Otherwise use `csviz serve` and open
+http://127.0.0.1:8765 in a Windows browser.
+
+On WSL, `csviz app` may print warnings while the window works normally:
+
+- `Overriding existing handler for signal 10`: WebKit prints this on every start. Ignore it.
+- `libEGL warning: ... /dev/dri/... Permission denied` (and DRI3 lines): the window fell back to
+  CPU rendering, so the graph may be slower. To give it the GPU, run
+  `sudo usermod -aG render,video $USER`, then `wsl --shutdown` from Windows and reopen WSL.
+  To silence them and keep CPU rendering instead: `LIBGL_ALWAYS_SOFTWARE=1 csviz app`.
+
+Both write the same file, `bin/csviz`; copy it to a folder on your PATH. The `make app` build won't
+start at all where GTK and WebKit are missing, which is why `make install` checks first.
+
+`make install` handles macOS.
+
+### Windows
+
+Native, no WSL needed. Download `csviz-windows-amd64.exe` and `csviz-app-windows-amd64.exe` from a
+release, or build both from any OS with `make windows` (no C compiler needed):
+
+- `csviz.exe`: the terminal commands (`csviz`, `csviz serve`, `csviz json`, ...) and `csviz app`.
+- `csviz-app.exe`: opens the desktop window with no console; pin it to the Start menu or taskbar.
+
+The window uses WebView2, which Windows 10 and 11 include. Config lives in `%AppData%\csviz\`.
+
+Releases: pushing a tag such as `v1.0.0` runs `.github/workflows/release.yml`, which tests and
+attaches the Linux desktop, Linux static and two Windows binaries to a GitHub release.
+
+## Usage
+
+```sh
+csviz                       # terminal UI
+csviz app                   # desktop window (needs the `make app` build)
+csviz serve                 # browser view at http://127.0.0.1:8765
+csviz serve --addr :9000    # another port; anything but 127.0.0.1 exposes your sessions to the network
+csviz vault [list|add|rm]   # linked Obsidian vaults, see below
+csviz json /api/sessions    # print API data as JSON, for scripts
+csviz set '{"theme":"dark"}'  # change settings (keys: theme, palette, vaults, ignore_skills, projects, viewer, viewer_cmd, debug, hide)
+csviz open NOTE_ID          # open a note (id from /api/session or /api/graph) with your viewer
+csviz digest                # write a note of the last 7 days' sessions into <first vault>/csviz/
+```
+
+The desktop window and `serve` open at once and fill in when the import finishes. Every front end
+has these views (the terminal UI has all but Note, Explore, Insights, Graph and Settings, and shows
+Insights inside Tools; the Herdr mod all but Note):
+
+- **Sessions:** an activity heatmap and every session, newest first, with the model that cost the
+  most and the skills it ran. Filter by title, project, date, model or skill. Three or more letters also search everything you typed to Claude, and show the matching
+  lines (in the Herdr mod, press Enter to search prompts). The desktop and browser table shows 200
+  rows, then "Show the next 500".
+- **Session:** your prompts in order, subagents (click to expand), linked notes, topics and related
+  sessions. Tool calls are hidden; "Show tool calls" brings them back. Long sessions show 150 events
+  at a time in the Herdr mod. Each prompt shows what it cost (every turn until your next prompt,
+  subagents included), and failed tool calls show their error. Desktop, browser and Herdr add a chart of
+  the context sent per turn and the cost so far, and a **Replay** slider that rewinds the timeline
+  to any moment. **Resume:** copy the `claude --resume` command (desktop and browser),
+  press `R` (TUI, returns to csviz when Claude exits) or "Resume in a new tab" (Herdr).
+- **Note:** click a note's name in a session, or double-click it in the graph, for every session
+  that touched or matched it, with the time and cost of those sessions. "Open note" opens it in your viewer.
+- **Live:** sessions written to in the last 30 minutes, read straight from the transcripts every few
+  seconds: working or idle, cost and tokens so far, the burn rate in dollars per hour, the last
+  prompt and tool call. "Import and
+  rebuild graph" adds them to the other views.
+- **Cost:** total spend, tokens and cache hits; cost per day, cache hits per day (a drop often
+  follows a CLAUDE.md, plugin or hook change), cost by hour of the week (not in the terminal UI), per
+  project and per model; the most expensive prompts and sessions.
+- **Tools:** calls, failures and median time per tool; skills and slash commands with how many
+  sessions ran them, what those sessions cost and when they last ran (click one to list its
+  sessions); tool flow, which tool follows which (the diagonal is often a retry); the most-run
+  shell commands and most-touched files.
+- **Explore** (desktop, browser and Herdr): projects over time as swimlanes, one bar per session; and two
+  sessions side by side (cost, prompts, cost per prompt, peak context, tools, failures).
+- **Insights:** prompts worth a skill (the same opening typed 3+ times in 2+ sessions), a
+  permission allowlist of read-only commands you run often that `~/.claude/settings.json` doesn't
+  allow yet, ready to paste, and failing tool calls grouped by command with the latest error.
+- **Graph** (desktop, browser and Herdr): sessions, notes, topics and projects, and the links between them.
+- **Settings** (desktop, browser and Herdr): appearance (follow the system, or Herdr in the mod;
+  light; dark), colours (csviz or Omatic), linked vaults, hidden skills, the Claude Code projects
+  folder, the note viewer, diagnostic logs and **Show**: tick off any view or section you don't use
+  and every front end hides it. Changes are saved to `config.toml`; from scripts, use `csviz set '{"theme":"dark"}'`.
+  Started with `--vault` or `--projects`, csviz keeps those for the run and greys out vaults and
+  the projects folder.
+
+### Hiding sessions from a skill
+
+Sessions that ran a listed skill or slash command (for example a scheduled `/daily-brief`) are left
+out of every view: lists, cost, tools, note links and the graph. Add names in Settings, or:
+
+```sh
+csviz set '{"ignore_skills":["daily-brief"]}'
+```
+
+`daily-brief` also matches a plugin skill such as `my-plugin:daily-brief`. The whole session is
+hidden, so an interactive session where you ran the skill once is hidden too. Sessions archived
+before csviz recorded skills (their transcripts already deleted) can't be matched.
+
+### Opening notes in your editor
+
+Settings → "Open notes with": Obsidian (default), the system's default app for `.md` files, or a
+command. In a command, `{path}` becomes the note's full path and `$VARIABLES` are expanded; no shell
+runs. Presets: `code {path}`, `$TERMINAL -e nvim {path}`, `emacsclient -n {path}`, `zed {path}`,
+`subl {path}`. Each machine has its own `config.toml`, so each can use a different editor.
+
+### Weekly digest in your vault
+
+`csviz digest` writes a Markdown note of the last 7 days to `<first vault>/csviz/Claude Code
+DATE.md`: totals, cost per project, each session with the notes it touched as `[[wikilinks]]`,
+and the most expensive prompts. Rerun the same day and it replaces the note. `--days 30` covers
+more, `--out PATH` writes elsewhere, `--out -` prints it. Schedule it with cron or Task Scheduler.
+
+### Diagnostic logs
+
+Settings → "Diagnostic logs" switches on categories: session import, vault indexing, note links per
+session, API requests. Lines go to `csviz.log` next to the archive (emptied at start once it passes
+5 MB); "Show the log" displays the last 300. Or: `csviz set '{"debug":["import","vault"]}'`.
+
+### Graph controls (desktop and browser)
+
+- **Show or hide node types** (sessions, notes, topics, projects) with the checkboxes in the legend,
+  and edge types (touched, topic match, wikilinks) in the filter bar. The Herdr mod's legend works
+  the same way: click a type to hide it.
+- **Find:** type in "Find in graph" to highlight matching nodes and their neighbours; Enter moves
+  the view to the first match; "Hide the rest" shows only them. The Herdr mod has the same box.
+- **Graph** (Sigma, WebGL): scroll to zoom, drag to pan, hover for a node's name. Click a node to
+  highlight its neighbours, click the background to clear, double-click to open it. A thick line
+  means the session touched the note; a thin one means a topic match. Graphs over 1,500 nodes lay
+  out in the background for a few seconds while you can already move around.
+- **Less noise:** **Min links** hides notes and topics with fewer links (default 2), **Labels**
+  sets how many names show, **Spread** sets how far apart nodes settle, **Lines on click only**
+  hides lines until you click or find a node. These and the type and edge toggles are remembered.
+  The Herdr mod has Min links, Labels and Lines on click only.
+
+Graphs with more than 1,500 nodes open on the last 90 days, with a note saying so; clear the From
+date to see everything. The flat layout arranges only the nodes the filters leave visible, and nodes keep their place when
+you change a filter.
+
+`csviz json` paths: `/api/sessions`, `/api/stats`, `/api/session?id=ID`, `/api/note?id=NOTE_ID`,
+`/api/search?q=TEXT`, `/api/live`, `/api/log`, `/api/graph` (add `?layout=1` for x/y positions),
+`/api/settings`. Several paths print one JSON array. `/api/live` and `/api/log` alone skip the import.
+
+## Configure
+
+`~/.config/csviz/config.toml` (macOS: `~/Library/Application Support/csviz/`, Windows: `%AppData%\csviz\`):
+
+```toml
+projects = "~/.claude/projects"            # default
+vaults   = ["~/notes", "~/work-vault"]
+theme    = "system"                        # system, light or dark (desktop, browser, Herdr mod)
+palette  = "csviz"                         # csviz or omatic
+ignore_skills = ["daily-brief"]            # hide sessions that ran these skills or slash commands
+viewer   = "command"                       # obsidian (default), system or command
+viewer_cmd = "code {path}"                 # for viewer = "command"
+debug    = []                              # diagnostic logs: import, vault, links, api
+hide     = ["cost.hours"]                  # views and sections to hide; ids in GET /api/settings "features"
+
+[pricing."claude-opus-5-5"]                # optional, USD per million tokens
+input = 4.0
+output = 20.0
+cache_write_5m = 5.0
+cache_write_1h = 8.0
+cache_read = 0.20
+```
+
+No config file is needed. Flags override it (see the table below).
+
+### Linking vaults
+
+Every front end (TUI, desktop app, browser view, Herdr mod) reads the one vault list in
+`config.toml`. Change it in any of these ways:
+
+```sh
+csviz vault add ~/work-vault     # stored as ~/..., so the same config works on other machines
+csviz vault rm ~/work-vault
+csviz vault                      # list; vaults missing on this machine are marked
+```
+
+- In the desktop app or browser view: Settings.
+- In the Herdr mod: Settings (type a path or choose a folder).
+- By hand: edit `vaults = [...]` in `config.toml`.
+
+Settings, `csviz set` and `csviz vault` rewrite `config.toml` without its comments.
+
+Running apps pick up the change on their next refresh (`r` in the TUI, "Import new sessions" elsewhere).
+`--vault PATH` links vaults for one run only.
+
+### Flags
+
+| Flag | Meaning |
+|---|---|
+| `--vault PATH` | Vault to link. Repeat for several. Replaces the config list for this run. |
+| `--projects DIR` | Claude Code projects directory for this run |
+| `--store PATH` | Session archive location |
+| `--config FILE` | Another config file |
+| `--addr HOST:PORT` | Listen address for `serve` |
+| `--reset-store` | Rebuild an archive written by an incompatible csviz version |
+
+## Herdr mod
+
+Needs `csviz` on your PATH (either build), then:
+
+```sh
+make mod   # links herdr/csviz into ~/.config/herdr-app/mods and runs herdr-app check
+```
+
+Open it from the command palette ("Claude sessions (csviz)"), or with
+`herdr-app do tab.new --mod csviz --props '{"tab":"Graph"}'` (`tab` picks the view: Sessions,
+Session, Live, Cost, Tools, Graph or Settings; `session` opens one session). A session's "Resume in a new tab" runs `claude --resume` in
+its project folder; a note opens in your viewer.
+
+If csviz lives somewhere else, the mod asks for its path and remembers it.
+
+## Another machine
+
+1. Clone this repo and run `make install`. On Linux, install the desktop build packages above first
+   if you want `csviz app`.
+2. `make mod` if the machine runs Herdr.
+3. Link that machine's vaults in Settings, or `csviz vault add <path>` for each. Vault paths under your home folder are
+   saved as `~/...`, so a synced `config.toml` keeps working when the home folder differs.
+
+Each machine keeps its own archive of its own sessions.
+
+## Session archive
+
+Claude Code deletes transcripts older than `cleanupPeriodDays` (default 30). csviz copies every
+session it sees into `~/.local/share/csviz/csviz.db` (macOS and Windows: next to the config file).
+Sessions stay there after the transcript is deleted and show as "archived". Only new or changed
+transcripts are read on each start or refresh. After an upgrade that records something new (such
+as the skills a session ran), csviz re-reads every transcript once; on a large archive the first
+start after updating is slower.
+
+To keep the raw transcripts longer too (for `claude --resume`), set `"cleanupPeriodDays": 180`
+in `~/.claude/settings.json`.
+
+## How sessions link to notes
+
+- **Touched:** the session read, edited or wrote the note, or a shell command named its path.
+- **Topic match:** the session's title or first prompts contain the note's title, an alias, or
+  its tags. Top 5 per session.
+
+Indexing and matching in detail, with timings: [docs/indexing.md](docs/indexing.md).
+
+A note's topics are its tags and its top-level folder. The graph and the "Related sessions"
+list connect sessions that share notes.
+
+## Keys (TUI)
+
+`tab`/`shift+tab` switch view (the last one is Live), `/` filter (3+ letters also search prompts),
+`enter` open session, `esc` back, `1`-`9` open that note in your viewer, `R` resume the session in
+Claude Code, `r` import new sessions, `q` quit.
+
+## Develop
+
+```sh
+make test      # go test ./...
+make tui       # rebuild, then run ./bin/csviz
+make install   # rebuild and replace the installed csviz
+```
+
+See [AGENTS.md](AGENTS.md) for the layout of the code and [docs/indexing.md](docs/indexing.md) for
+how vaults are indexed.
+
+## Known limits
+
+- A note touched through a relative path in a shell command (`cd vault && cat note.md`) counts
+  as a topic match, not as touched.
+- Cache-write prices assume the standard 1.25x (5 min) and 2x (1 h) input multipliers. Check
+  them against your bill and override them in `[pricing]` if they differ.
+- Models missing from the price table count as $0 and are listed on the Cost view.
+- The vault index isn't saved to disk, so every new csviz process reads the whole vault again.
+  The Herdr mod runs a new csviz for each load, which makes opening a session take from a fraction
+  of a second up to a few seconds on large vaults.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

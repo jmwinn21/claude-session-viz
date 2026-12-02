@@ -1,0 +1,397 @@
+// Package model builds the immutable snapshot both front ends render.
+package model
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+
+	"csviz/internal/config"
+	"csviz/internal/diag"
+	"csviz/internal/link"
+	"csviz/internal/osopen"
+	"csviz/internal/parse"
+	"csviz/internal/stats"
+	"csviz/internal/store"
+	"csviz/internal/vault"
+)
+
+type Snap struct {
+	Vaults           []*vault.Vault
+	Rows             []stats.Row // newest first
+	ByID             map[string]*stats.Row
+	Links            map[string]link.Links
+	NoteSessions     map[*vault.Note][]string
+	Tools            []stats.ToolStat
+	Bash, Files      []stats.Count
+	ByDay, ByProject []stats.Agg
+	ByModel          []stats.Agg
+	Skills           []stats.SkillStat
+	TopPrompts       []stats.PromptCost
+	Hours            stats.Hours
+	Flow             []stats.Flow
+	Repeats          []stats.Repeat
+	Allow            []stats.Allow
+	Failures         []stats.Failure
+	Prices           map[string]config.Price
+	Hide             []string // features Settings hides (internal/web/features.go)
+	Unpriced         []string
+	Sync             store.SyncResult
+	Warnings         []string
+	Took             time.Duration
+
+	searchOnce sync.Once
+	lower      [][]string // per row: lower-cased title, then prompts; built on the first Search
+}
+
+type Model struct {
+	cfg config.Config
+	// ConfigPath, when set, is re-read on every Refresh so vaults added with `csviz vault add`
+	// show up in running apps without a restart.
+	ConfigPath string
+	Pinned     bool // --vault or --projects given: keep them for this run instead of re-reading the config
+	store      *store.Store
+	prices     map[string]config.Price
+	snap       atomic.Pointer[Snap]
+	ready      chan struct{}           // closed once the first Snap exists
+	mu         sync.Mutex              // one Refresh at a time
+	cmu        sync.RWMutex            // guards cfg, which Live reads while a Refresh runs
+	vaults     map[string]*vault.Vault // last load per vault path, so unchanged notes are reused
+	lmu        sync.Mutex
+	live       map[string]liveEntry // transcript path -> last parse, for Live
+}
+
+func New(cfg config.Config, st *store.Store) *Model {
+	return &Model{cfg: cfg, store: st, prices: stats.Prices(cfg.Pricing), ready: make(chan struct{})}
+}
+
+// Snap waits for the first Refresh, so a window can open while sessions import.
+func (m *Model) Snap() *Snap { <-m.ready; return m.snap.Load() }
+
+// Peek returns the current Snap without waiting; nil before the first Refresh.
+func (m *Model) Peek() *Snap { return m.snap.Load() }
+
+// Refresh imports changed transcripts, re-indexes vaults and swaps in a new Snap.
+func (m *Model) Refresh() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t0 := time.Now()
+	if c, err := config.Load(m.ConfigPath); err == nil && m.ConfigPath != "" {
+		m.cmu.Lock()
+		m.cfg.IgnoreSkills, m.cfg.Hide = c.IgnoreSkills, c.Hide
+		if !m.Pinned {
+			m.cfg.Vaults, m.cfg.Projects = c.Vaults, c.Projects
+		}
+		m.cmu.Unlock()
+		diag.Set(c.Debug)
+	}
+	res, err := m.store.Sync(m.cfg.Projects)
+	if err != nil {
+		return err
+	}
+	diag.Logf("import", "%s: %d parsed, %d unchanged, %d archived, %d errors in %s", m.cfg.Projects, res.Parsed, res.Unchanged, res.Archived, len(res.Errors), time.Since(t0).Round(time.Millisecond))
+	for _, e := range res.Errors {
+		diag.Logf("import", "error: %s", e)
+	}
+	ss, err := m.store.Sessions()
+	if err != nil {
+		return err
+	}
+	n := len(ss)
+	ss = slices.DeleteFunc(ss, func(x *parse.Session) bool {
+		return slices.ContainsFunc(m.cfg.IgnoreSkills, x.UsesSkill)
+	})
+	diag.Logf("import", "%d sessions, %d hidden by skills %v", n, n-len(ss), m.cfg.IgnoreSkills)
+	s := &Snap{Sync: res, ByID: map[string]*stats.Row{}, Links: map[string]link.Links{}, NoteSessions: map[*vault.Note][]string{}}
+	for _, e := range res.Errors {
+		s.Warnings = append(s.Warnings, "skipped "+e)
+	}
+	loaded := map[string]*vault.Vault{}
+	for _, p := range m.cfg.Vaults {
+		tv := time.Now()
+		prev := m.vaults[p]
+		if prev == nil { // first load in this process: start from the notes an earlier one stored
+			if prev, err = m.store.Vault(p); err != nil {
+				s.Warnings = append(s.Warnings, fmt.Sprintf("vault %s: stored notes unreadable, parsing all: %v", p, err))
+				prev = nil
+			}
+		}
+		v, err := vault.Load(p, prev)
+		if err != nil {
+			s.Warnings = append(s.Warnings, fmt.Sprintf("vault %s skipped: %v", p, err))
+			continue
+		}
+		if err := m.store.SaveVault(v, prev); err != nil {
+			s.Warnings = append(s.Warnings, fmt.Sprintf("vault %s: notes not stored: %v", p, err))
+		}
+		if diag.On("vault") {
+			had := map[*vault.Note]bool{}
+			if prev != nil {
+				for _, n := range prev.Notes {
+					had[n] = true
+				}
+			}
+			reused := 0
+			for _, n := range v.Notes {
+				if had[n] {
+					reused++
+				}
+			}
+			diag.Logf("vault", "%s: %d notes, %d reused, %d parsed in %s", p, len(v.Notes), reused, len(v.Notes)-reused, time.Since(tv).Round(time.Millisecond))
+		}
+		s.Vaults, loaded[p] = append(s.Vaults, v), v
+	}
+	m.vaults = loaded
+	s.Rows, s.Prices, s.Hide = stats.Rows(ss, m.prices), m.prices, slices.Clone(m.cfg.Hide)
+	// links come from the archive's cache when neither the session nor any vault note changed
+	cached, err := m.store.Links()
+	if err != nil {
+		s.Warnings = append(s.Warnings, "cached links unreadable, making them again: "+err.Error())
+	}
+	vk, fresh := vaultsKey(s.Vaults), map[string]store.CachedLinks{}
+	var ix *link.Index // built only when a session needs new links
+	for i := range s.Rows {
+		r := &s.Rows[i]
+		key := sessionKey(r.S, vk)
+		l, ok := link.Links{}, false
+		if c, hit := cached[r.S.ID]; hit && c.Key == key {
+			l, ok = decodeLinks(c.Data, s.Vaults)
+		}
+		if !ok {
+			if ix == nil {
+				ix = link.NewIndex(s.Vaults)
+			}
+			l = ix.ForSession(r.S)
+			fresh[r.S.ID] = store.CachedLinks{Key: key, Data: encodeLinks(l)}
+		}
+		s.ByID[r.S.ID], s.Links[r.S.ID] = r, l
+		if diag.On("links") {
+			var rel []string
+			for _, mt := range l.Related {
+				rel = append(rel, fmt.Sprintf("%s (%d)", mt.Note.Title, mt.Score))
+			}
+			diag.Logf("links", "%s %q: %d touched, related %v", r.S.ID, r.S.Title, len(l.Touched), rel)
+		}
+		for _, mt := range l.All() {
+			s.NoteSessions[mt.Note] = append(s.NoteSessions[mt.Note], r.S.ID)
+		}
+	}
+	if err := m.store.SaveLinks(fresh); err != nil {
+		s.Warnings = append(s.Warnings, "links not cached: "+err.Error())
+	}
+	diag.Logf("links", "%d sessions linked, %d from the cache", len(s.Rows), len(s.Rows)-len(fresh))
+	s.Tools, s.Bash, s.Files = stats.Tools(ss), stats.TopBash(ss, 15), stats.TopFiles(ss, 15)
+	s.ByDay, s.ByProject = stats.GroupBy(s.Rows, stats.Day), stats.GroupBy(s.Rows, stats.Project)
+	s.ByModel, s.Skills = stats.ByModel(s.Rows), stats.Skills(s.Rows)
+	s.TopPrompts, s.Hours, s.Flow = stats.TopPrompts(s.Rows, m.prices, 30), stats.HourOfWeek(s.Rows, m.prices), stats.ToolFlow(ss, 40)
+	s.Repeats, s.Allow, s.Failures = stats.RepeatedPrompts(s.Rows, 20), stats.AllowSuggestions(ss, 20), stats.Failures(ss, 30)
+	s.Unpriced = stats.Unpriced(s.Rows)
+	s.Took = time.Since(t0)
+	diag.Logf("import", "load finished in %s", s.Took.Round(time.Millisecond))
+	if m.snap.Swap(s) == nil {
+		close(m.ready)
+	}
+	return nil
+}
+
+// RelatedSessions ranks other sessions by how many linked notes they share with id.
+// Shows reports whether Settings shows a feature, e.g. "cost.hours".
+func (s *Snap) Shows(id string) bool { return !slices.Contains(s.Hide, id) }
+
+func (s *Snap) RelatedSessions(id string, n int) []*stats.Row {
+	count := map[string]int{}
+	for _, mt := range s.Links[id].All() {
+		for _, other := range s.NoteSessions[mt.Note] {
+			if other != id {
+				count[other]++
+			}
+		}
+	}
+	var out []*stats.Row
+	for oid := range count {
+		out = append(out, s.ByID[oid])
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := count[out[i].S.ID], count[out[j].S.ID]
+		return a > b || a == b && out[i].S.Start.After(out[j].S.Start)
+	})
+	return out[:min(n, len(out))]
+}
+
+func (s *Snap) Topics(id string) []string {
+	var out []string
+	for _, mt := range s.Links[id].All() {
+		out = append(out, mt.Note.Topics()...)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// Hit is a session whose title or prompts contain a search.
+type Hit struct {
+	Row      *stats.Row
+	Snippets []string // up to 3 matching prompt excerpts
+}
+
+// Search finds sessions whose title or prompts contain q, ignoring case, newest first.
+// ponytail: a linear scan over every prompt; move to SQLite FTS5 if it gets slow.
+func (s *Snap) Search(q string, n int) []Hit {
+	q = strings.ToLower(strings.TrimSpace(q))
+	if q == "" {
+		return nil
+	}
+	s.searchOnce.Do(func() {
+		s.lower = make([][]string, len(s.Rows))
+		for i, r := range s.Rows {
+			l := []string{strings.ToLower(r.S.Title)}
+			for _, p := range r.S.Prompts {
+				l = append(l, strings.ToLower(p.Text))
+			}
+			s.lower[i] = l
+		}
+	})
+	var out []Hit
+	for i := range s.Rows {
+		h := Hit{Row: &s.Rows[i]}
+		hit := strings.Contains(s.lower[i][0], q)
+		for j, low := range s.lower[i][1:] {
+			if k := strings.Index(low, q); k >= 0 {
+				hit = true
+				if len(h.Snippets) < 3 {
+					h.Snippets = append(h.Snippets, snippet(s.Rows[i].S.Prompts[j].Text, low, k, len(q)))
+				}
+			}
+		}
+		if hit {
+			out = append(out, h)
+			if len(out) == n {
+				break
+			}
+		}
+	}
+	return out
+}
+
+// snippet cuts about 60 bytes either side of a match at k in low, the lower-cased text.
+func snippet(text, low string, k, n int) string {
+	if len(low) != len(text) { // lower-casing changed byte lengths: cut the lower-cased copy
+		text = low
+	}
+	a, b := max(0, k-60), min(len(text), k+n+60)
+	for a > 0 && !utf8.RuneStart(text[a]) {
+		a--
+	}
+	for b < len(text) && !utf8.RuneStart(text[b]) {
+		b++
+	}
+	out := strings.Join(strings.Fields(text[a:b]), " ")
+	if a > 0 {
+		out = "…" + out
+	}
+	if b < len(text) {
+		out += "…"
+	}
+	return out
+}
+
+// Note finds a note by its graph id, "n:<vault name>/<path in vault>".
+func (s *Snap) Note(id string) (*vault.Vault, *vault.Note) {
+	for _, v := range s.Vaults {
+		if rel, ok := strings.CutPrefix(id, "n:"+v.Name+"/"); ok {
+			for _, n := range v.Notes {
+				if n.Rel == rel {
+					return v, n
+				}
+			}
+		}
+	}
+	return nil, nil
+}
+
+// LiveRow is a session whose transcript changed recently.
+type LiveRow struct {
+	stats.Row
+	Active time.Time // last write to the transcript or one of its subagents
+}
+
+type liveEntry struct {
+	key string
+	s   *parse.Session
+}
+
+// Live parses the transcripts written in the last `within`, newest first. It reads the files
+// directly, so it works before and between imports; unchanged files are not parsed again.
+func (m *Model) Live(within time.Duration) ([]LiveRow, error) {
+	m.cmu.RLock()
+	root, skip := m.cfg.Projects, m.cfg.IgnoreSkills
+	m.cmu.RUnlock()
+	files, err := parse.Scan(root)
+	if err != nil {
+		return nil, err
+	}
+	m.lmu.Lock()
+	defer m.lmu.Unlock()
+	next := map[string]liveEntry{}
+	var ss []*parse.Session
+	active := map[*parse.Session]time.Time{}
+	for _, f := range files {
+		var size int64
+		var mod time.Time
+		for _, x := range append([]string{f}, parse.SubagentFiles(f)...) {
+			if fi, err := os.Stat(x); err == nil {
+				size += fi.Size()
+				if fi.ModTime().After(mod) {
+					mod = fi.ModTime()
+				}
+			}
+		}
+		if time.Since(mod) > within {
+			continue
+		}
+		key := fmt.Sprint(size, mod.UnixNano())
+		e, ok := m.live[f]
+		if !ok || e.key != key {
+			s, err := parse.Load(f)
+			if err != nil {
+				diag.Logf("import", "live: %s: %v", f, err)
+				continue
+			}
+			e = liveEntry{key, s}
+		}
+		next[f] = e
+		if !slices.ContainsFunc(skip, e.s.UsesSkill) {
+			ss = append(ss, e.s)
+			active[e.s] = mod
+		}
+	}
+	m.live = next
+	var out []LiveRow
+	for _, r := range stats.Rows(ss, m.prices) {
+		out = append(out, LiveRow{r, active[r.S]})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Active.After(out[j].Active) })
+	return out, nil
+}
+
+// OpenNote opens a note with the viewer chosen in Settings. The config is read again so a viewer
+// changed in another front end applies at once.
+func (m *Model) OpenNote(v *vault.Vault, n *vault.Note) error {
+	m.cmu.RLock()
+	c := m.cfg
+	m.cmu.RUnlock()
+	if m.ConfigPath != "" {
+		if fresh, err := config.Load(m.ConfigPath); err == nil {
+			c = fresh
+		}
+	}
+	path := filepath.Join(v.Root, filepath.FromSlash(n.Rel))
+	diag.Logf("api", "open %s with %s %q", path, c.Viewer, c.ViewerCmd)
+	return osopen.Note(c.Viewer, c.ViewerCmd, v.URI(n), path)
+}

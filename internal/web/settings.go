@@ -1,0 +1,160 @@
+package web
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"csviz/internal/config"
+	"csviz/internal/diag"
+	"csviz/internal/model"
+	"csviz/internal/osopen"
+)
+
+type vaultOut struct {
+	Path  string `json:"path"`
+	Found bool   `json:"found"`
+}
+
+func isDir(p string) bool { fi, err := os.Stat(p); return err == nil && fi.IsDir() }
+
+func settings(m *model.Model) (map[string]any, error) {
+	c, err := config.Load(m.ConfigPath)
+	if err != nil {
+		return nil, err
+	}
+	vaults := []vaultOut{}
+	for _, v := range c.Vaults {
+		vaults = append(vaults, vaultOut{config.Contract(v), isDir(v)})
+	}
+	list := func(l []string) []string {
+		if l == nil {
+			return []string{}
+		}
+		return l
+	}
+	return map[string]any{"ignore_skills": list(c.IgnoreSkills), "theme": c.Theme, "palette": c.Palette, "projects": config.Contract(c.Projects),
+		"vaults": vaults, "configPath": m.ConfigPath, "pinned": m.Pinned, "viewer": c.Viewer, "viewer_cmd": c.ViewerCmd,
+		"debug": list(c.Debug), "debugCategories": diag.Categories, "hide": list(c.Hide), "features": Features, "logPath": diag.Path()}, nil
+}
+
+func saveSettings(m *model.Model, body map[string]json.RawMessage) error {
+	c, err := config.Load(m.ConfigPath)
+	if err != nil {
+		return err
+	}
+	set := map[string]any{}
+	for key, raw := range body {
+		switch key {
+		case "theme", "palette", "viewer":
+			var v string
+			ok := map[string][]string{"theme": {"system", "light", "dark"}, "palette": {"csviz", "omatic"}, "viewer": osopen.Viewers}[key]
+			if json.Unmarshal(raw, &v) != nil || !slices.Contains(ok, v) {
+				return fmt.Errorf("%s must be one of %v", key, ok)
+			}
+			set[key] = v
+		case "projects":
+			var v string
+			if json.Unmarshal(raw, &v) != nil || !isDir(config.Expand(v)) {
+				return fmt.Errorf("projects: %s is not a folder", v)
+			}
+			set[key] = config.Contract(config.Expand(v))
+		case "vaults":
+			var vs []string
+			if json.Unmarshal(raw, &vs) != nil {
+				return fmt.Errorf("vaults must be a list of folders")
+			}
+			out := []string{}
+			for _, v := range vs {
+				p, _ := filepath.Abs(config.Expand(v))
+				// a vault already in the list may be missing on this machine (synced config); keep it
+				if !slices.Contains(c.Vaults, p) && !isDir(p) {
+					return fmt.Errorf("%s is not a folder", v)
+				}
+				if c := config.Contract(p); !slices.Contains(out, c) {
+					out = append(out, c)
+				}
+			}
+			set[key] = out
+		case "viewer_cmd":
+			var v string
+			if json.Unmarshal(raw, &v) != nil {
+				return fmt.Errorf("viewer_cmd must be a command such as: code {path}")
+			}
+			if v = strings.TrimSpace(v); v != "" && !strings.Contains(v, "{path}") {
+				return fmt.Errorf("the viewer command needs {path} where the note's path goes, e.g. code {path}")
+			}
+			set[key] = v
+		case "debug":
+			var vs []string
+			if json.Unmarshal(raw, &vs) != nil {
+				return fmt.Errorf("debug must be a list of %v", diag.Categories)
+			}
+			out := []string{}
+			for _, v := range vs {
+				if !slices.Contains(diag.Categories, v) {
+					return fmt.Errorf("debug: %q is not one of %v", v, diag.Categories)
+				}
+				if !slices.Contains(out, v) {
+					out = append(out, v)
+				}
+			}
+			set[key] = out
+		case "hide":
+			var vs []string
+			if json.Unmarshal(raw, &vs) != nil {
+				return fmt.Errorf("hide must be a list of feature ids, see /api/settings")
+			}
+			out := []string{}
+			for _, v := range vs {
+				if !slices.ContainsFunc(Features, func(f Feature) bool { return f.ID == v }) {
+					return fmt.Errorf("hide: %q is not a feature id; /api/settings lists them", v)
+				}
+				if !slices.Contains(out, v) {
+					out = append(out, v)
+				}
+			}
+			set[key] = out
+		case "ignore_skills":
+			var vs []string
+			if json.Unmarshal(raw, &vs) != nil {
+				return fmt.Errorf("ignore_skills must be a list of skill names")
+			}
+			out := []string{}
+			for _, v := range vs {
+				if v = strings.TrimPrefix(strings.TrimSpace(v), "/"); v != "" && !slices.Contains(out, v) {
+					out = append(out, v)
+				}
+			}
+			set[key] = out
+		default:
+			return fmt.Errorf("unknown setting %q", key)
+		}
+		if m.Pinned && (key == "projects" || key == "vaults") {
+			return fmt.Errorf("csviz was started with --vault or --projects; restart without them to change %s here", key)
+		}
+	}
+	for k, v := range set {
+		if err := config.Set(m.ConfigPath, k, v); err != nil {
+			return err
+		}
+	}
+	if d, ok := set["debug"].([]string); ok {
+		diag.Set(d)
+		diag.Logf(d0(d), "logging %v", d)
+	}
+	if set["vaults"] != nil || set["projects"] != nil || set["ignore_skills"] != nil {
+		return m.Refresh()
+	}
+	return nil
+}
+
+func d0(d []string) string {
+	if len(d) == 0 {
+		return ""
+	}
+	return d[0]
+}

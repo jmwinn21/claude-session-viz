@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>csviz</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:,">
+</head>
+<body>
+<nav>
+  <b class="brand">csviz</b>
+  <button data-tab="overview" class="on">Sessions</button>
+  <button data-tab="session">Session</button>
+  <button data-tab="note">Note</button>
+  <button data-tab="live">Live</button>
+  <button data-tab="cost">Cost</button>
+  <button data-tab="tools">Tools</button>
+  <button data-tab="explore">Explore</button>
+  <button data-tab="insights">Insights</button>
+  <button data-tab="graph">Graph</button>
+  <button data-tab="settings">Settings</button>
+  <div id="status">Loading sessions…</div>
+  <button id="refresh">Import new sessions</button>
+</nav>
+<main>
+  <section id="overview">
+    <h1 id="hero"></h1>
+    <div id="heatmap"></div>
+    <div class="bar"><input id="q" placeholder="Filter by title, project, date, model or skill; 3+ letters also search your prompts" aria-label="Filter and search sessions"><select id="proj" aria-label="Project"></select></div>
+    <table id="sessions"></table>
+  </section>
+  <section id="session" hidden><p class="dim">Pick a session from the Sessions list.</p></section>
+  <section id="note" hidden><p class="dim">Pick a note from a session or the graph.</p></section>
+  <section id="live" hidden></section>
+  <section id="cost" hidden></section>
+  <section id="tools" hidden></section>
+  <section id="explore" hidden></section>
+  <section id="insights" hidden></section>
+  <section id="graph" hidden>
+    <div class="canvas">
+      <div id="cy"></div>
+      <div class="overlay top">
+        <div class="bar"><input id="gq" type="search" placeholder="Find in graph" aria-label="Find nodes by name; Enter jumps to the first"><label><input type="checkbox" id="ghide"> Hide the rest</label></div>
+        <div class="bar" id="gfilters"></div>
+        <div class="bar" id="gview">
+          <label title="Hide notes and topics with fewer links than this">Min links <select id="gmin"><option>1</option><option selected>2</option><option>3</option><option>5</option></select></label>
+          <label>Labels <select id="glabels"><option value="none">None</option><option value="few">Few</option><option value="some" selected>Some</option><option value="all">All</option></select></label>
+          <label title="How far apart nodes settle">Spread <select id="gspread"><option value="0.4">Tight</option><option value="1" selected>Normal</option><option value="3">Wide</option><option value="8">Wider</option></select></label>
+          <label title="Draw lines only for the clicked or found node"><input type="checkbox" id="gquiet"> Lines on click only</label>
+        </div>
+      </div>
+      <div class="overlay bottom legend">
+        <label><input type="checkbox" data-type="session" checked><i class="dot session"></i>Sessions, sized by cost</label>
+        <label><input type="checkbox" data-type="note" checked><i class="dot note"></i>Vault notes</label>
+        <label><input type="checkbox" data-type="topic" checked><i class="dot topic"></i>Topics</label>
+        <label><input type="checkbox" data-type="project" checked><i class="dot project"></i>Projects</label>
+        <span class="dim" id="ghelp"></span>
+      </div>
+    </div>
+  </section>
+  <section id="settings" hidden></section>
+</main>
+<script src="graphology.umd.min.js"></script>
+<script src="graphology-library.min.js"></script>
+<script src="sigma.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

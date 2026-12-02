@@ -1,0 +1,8 @@
+{"type":"ai-title","aiTitle":"Plan the garden","sessionId":"sess1"}
+{"type":"user","timestamp":"2026-11-20T10:00:00.000Z","cwd":"/home/u/code/garden","message":{"role":"user","content":"Plan my garden"}}
+{"type":"assistant","timestamp":"2026-11-20T10:00:01.000Z","message":{"id":"msg_1","model":"claude-opus-5-5","content":[{"type":"thinking","thinking":""}],"usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":100,"cache_read_input_tokens":1000,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":100}}}}
+{"type":"assistant","timestamp":"2026-11-20T10:00:02.000Z","message":{"id":"msg_1","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{"file_path":"/vault/Garden.md"}}],"usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":100,"cache_read_input_tokens":1000,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":100}}}}
+{"type":"user","timestamp":"2026-11-20T10:00:04.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","is_error":null,"content":"..."}]}}
+{"type":"assistant","timestamp":"2026-11-20T10:00:05.000Z","message":{"id":"msg_2","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"toolu_2","name":"Bash","input":{"command":"cat ~/vault/Tomato.md","description":"show"}}],"usage":{"input_tokens":1,"output_tokens":2,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}
+{"type":"user","timestamp":"2026-11-20T10:00:06.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_2","is_error":true,"content":"no such file"}]}}
+this line is not json

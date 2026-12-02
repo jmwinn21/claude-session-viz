@@ -1,0 +1,25 @@
+# Push a tag like v1.2.0 to build Linux and Windows binaries and attach them to a GitHub release.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+      - run: go test ./...
+      - run: |
+          make app && mv bin/csviz dist-csviz-linux-amd64
+          make tui && mv bin/csviz dist-csviz-linux-amd64-terminal
+          make windows && mv bin/csviz.exe dist-csviz-windows-amd64.exe && mv bin/csviz-app.exe dist-csviz-app-windows-amd64.exe
+          mkdir dist && for f in dist-*; do mv "$f" "dist/${f#dist-}"; done
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

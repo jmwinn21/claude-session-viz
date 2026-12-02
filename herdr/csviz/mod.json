@@ -1,0 +1,7 @@
+{
+  "place": "none",
+  "title": "Sessions",
+  "palette": [
+    { "title": "Claude sessions (csviz)", "command": "tab.new", "args": { "name": "Sessions", "mod": "csviz" }, "words": "csviz claude cost vault graph" }
+  ]
+}
