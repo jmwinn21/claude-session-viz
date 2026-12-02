@@ -21,6 +21,8 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const on = id => !(prefs?.hide || []).includes(id);
 function applyNav() {
   document.querySelectorAll('nav [data-tab]').forEach(b => (b.hidden = !on('view.' + b.dataset.tab)));
+  $('#presets').hidden = !on('range.presets');
+  document.documentElement.classList.toggle('press', on('ui.press'));
 }
 
 function show(tab) {
@@ -41,8 +43,27 @@ document.addEventListener('click', e => {
   else if (e.target.closest('tr[data-skill]')) { $('#q').value = e.target.closest('tr[data-skill]').dataset.skill; rowLimit = 200; drawSessions(); show('overview'); }
 });
 
+// Clickable rows and SVG cells carry tabindex; Enter or Space clicks them
+const KEYED = 'tr[data-id], tr[data-skill], rect[data-day], rect[data-sid]';
+document.addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.(KEYED)) { e.preventDefault(); e.target.dispatchEvent(new MouseEvent('click', { bubbles: true })); }
+});
+new MutationObserver(() => document.querySelectorAll(KEYED + ':not([tabindex])').forEach(el => (el.tabIndex = 0)))
+  .observe(document.querySelector('main'), { childList: true, subtree: true });
+
+// Clear filters is greyed out while nothing is filtered
+const filtered = () => !!(rng() || $('#q').value || $('#proj').value || $('#gq').value);
+const clearState = () => ($('#clear').disabled = !filtered());
+
 async function load() {
+  $('main').setAttribute('aria-busy', 'true');
+  try { await load1(); } finally { $('main').removeAttribute('aria-busy'); }
+}
+async function load1() {
   $('#range').classList.toggle('set', !!rng());
+  clearState();
+  if (on('range.url')) history.replaceState(null, '', rng() ? '#' + rng() : location.pathname + location.search);
+  document.querySelectorAll('#presets button').forEach(b => b.classList.toggle('on', !$('#to').value && $('#from').value === presetFrom(b.dataset.days)));
   sessions = await api(withRng('/api/sessions'));
   const st = stats = await api(withRng('/api/stats'));
   $('#status').innerHTML = spans([
@@ -74,6 +95,13 @@ async function load() {
 
 // The header's dates apply to every view but Live and Session; Clear also empties the search boxes.
 $('#from').onchange = $('#to').onchange = () => { hitsFor = ''; load(); };
+// presetFrom: the From date of a quick range, "month" or a number of days ending today
+const presetFrom = v => { const d = new Date(); if (v === 'month') d.setDate(1); else d.setDate(d.getDate() - +v + 1); return d.toLocaleDateString('sv'); };
+$('#presets').onclick = e => { const b = e.target.closest('[data-days]'); if (!b) return; $('#from').value = presetFrom(b.dataset.days); $('#to').value = ''; hitsFor = ''; load(); };
+// range.url: a link with #from=…&to=… opens on those dates
+function fromHash() { const h = new URLSearchParams(location.hash.slice(1)); $('#from').value = h.get('from') || ''; $('#to').value = h.get('to') || ''; }
+fromHash();
+addEventListener('hashchange', () => { fromHash(); hitsFor = ''; load(); });
 $('#clear').onclick = () => {
   for (const id of ['#from', '#to', '#q', '#proj', '#gq']) $(id).value = '';
   hitsFor = ''; rowLimit = 200; load();
@@ -89,10 +117,10 @@ function drawHeatmap(byDay) {
   for (let d = new Date(start), i = 0; d <= end; d.setDate(d.getDate() + 1), i++) {
     const key = d.toLocaleDateString('sv'), n = counts[key] || 0;
     const lvl = n ? Math.ceil((4 * n) / max) : 0;
-    cells += `<rect x="${x0 + Math.floor(i / 7) * 14}" y="${d.getDay() * 14}" width="12" height="12" rx="2" class="l${lvl}" data-day="${key}"><title>${key}: ${n} session${n === 1 ? '' : 's'}</title></rect>`;
+    cells += `<rect x="${x0 + Math.floor(i / 7) * 14}" y="${d.getDay() * 14}" width="12" height="12" rx="2" class="l${lvl}"${n ? ` data-day="${key}"` : ''}><title>${key}: ${n} session${n === 1 ? '' : 's'}</title></rect>`;
   }
-  $('#heatmap').innerHTML = `<svg viewBox="0 0 ${x0 + 26 * 14} ${7 * 14}" role="img" aria-label="Sessions per day over the last 26 weeks. Click a day to filter the list.">${cells}</svg>`;
-  $('#heatmap').onclick = e => { const day = e.target.dataset?.day; if (day) { $('#q').value = day; drawSessions(); } };
+  $('#heatmap').innerHTML = `<svg viewBox="0 0 ${x0 + 26 * 14} ${7 * 14}" role="img" aria-label="Sessions per day over the last 26 weeks. Click a day to filter the list.">${cells}</svg>${scale('0', `${max} session${max === 1 ? '' : 's'} a day`)}`;
+  $('#heatmap').onclick = e => { const day = e.target.dataset?.day; if (day) { $('#q').value = day; drawSessions(); clearState(); } };
 }
 
 // Only `rowLimit` rows are drawn; thousands of table rows make the window slow to open.
@@ -117,7 +145,7 @@ function drawSessions() {
     (rows.length > rowLimit ? `<tr><td colspan="8"><button class="btn link" id="more">Show the next ${Math.min(500, rows.length - rowLimit)} of ${rows.length - rowLimit} more sessions</button></td></tr>` : '') + '</tbody>';
   if ($('#more')) $('#more').onclick = e => { e.stopPropagation(); rowLimit += 500; drawSessions(); };
 }
-$('#q').oninput = $('#proj').onchange = () => { rowLimit = 200; drawSessions(); };
+$('#q').oninput = $('#proj').onchange = () => { rowLimit = 200; drawSessions(); clearState(); };
 
 // model ids without the "claude-" prefix; skills as tags, capped so a busy session stays one line
 const shortModel = m => (m || '').replace(/^claude-/, '');
@@ -263,7 +291,7 @@ function hoursMap(h) {
       out += `<rect x="${x0 + hr * 14}" y="${13 + r * 14}" width="12" height="12" rx="2" class="l${lvl}"><title>${names[d]} ${hr}:00: ${usd(c)}, ${h.Turns[d][hr]} turns</title></rect>`;
     }
   });
-  return `<div class="hours"><svg viewBox="0 0 ${x0 + 24 * 14} ${13 + 7 * 14}" role="img" aria-label="Cost by weekday and hour">${out}</svg></div>`;
+  return `<div class="hours"><svg viewBox="0 0 ${x0 + 24 * 14} ${13 + 7 * 14}" role="img" aria-label="Cost by weekday and hour">${out}</svg>${scale('$0', usd(mx) + ' an hour')}</div>`;
 }
 
 function drawCost(st) {
@@ -282,6 +310,9 @@ function drawCost(st) {
     ${on('cost.top') ? `<h3>Most expensive sessions</h3><table><thead><tr><th class="num">Cost</th><th>Title</th><th>Project</th><th>Start</th></tr></thead><tbody>${(st.top || []).map(s => `<tr data-id="${esc(s.id)}"><td class="num">${usd(s.cost)}</td><td>${esc(s.title)}</td><td>${esc(base(s.project))}</td><td>${esc(s.start)}</td></tr>`).join('')}</tbody></table>` : ''}
     ${st.unpriced?.length ? `<p class="dim">No price for: ${esc(st.unpriced.join(', '))}. Counted as $0; add them under [pricing] in config.toml.</p>` : ''}`;
 }
+
+// scale: the legend under a heatmap, its five shades from lo to hi
+const scale = (lo, hi) => `<p class="scale" aria-hidden="true">${esc(lo)} ${[0, 1, 2, 3, 4].map(i => `<i style="background:var(--l${i})"></i>`).join('')} ${esc(hi)}</p>`;
 
 // flowMatrix: the most-used tools as rows (from) and columns (to), shaded by how often
 function flowMatrix(flow) {
@@ -366,7 +397,7 @@ function find(jump) {
   if (sg) sg.refresh();
 }
 let findT = 0;
-$('#gq').oninput = () => { clearTimeout(findT); findT = setTimeout(() => ($('#ghide').checked ? redraw() : find(false)), 200); };
+$('#gq').oninput = () => { clearState(); clearTimeout(findT); findT = setTimeout(() => ($('#ghide').checked ? redraw() : find(false)), 200); };
 $('#gq').onkeydown = e => { if (e.key === 'Enter') find(true); };
 $('#ghide').onchange = () => redraw();
 function redraw() { if (!els) return; draw2d(); find(false); }
@@ -482,7 +513,7 @@ function applyTheme() {
   const r = document.documentElement;
   if (prefs.theme === 'light' || prefs.theme === 'dark') r.dataset.theme = prefs.theme; else delete r.dataset.theme;
   if (prefs.palette === 'omatic') r.dataset.palette = 'omatic'; else delete r.dataset.palette;
-  try { localStorage.setItem('prefs', JSON.stringify({ theme: prefs.theme, palette: prefs.palette })); } catch { }
+  try { localStorage.setItem('prefs', JSON.stringify({ theme: prefs.theme, palette: prefs.palette, hide: prefs.hide })); } catch { }
   // graph colours are read from CSS when drawn, so redraw them
   if (sg) { sg.kill(); sg = null; }
   if (!$('#graph').hidden) drawGraph();
@@ -491,7 +522,7 @@ applyTheme();
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 
 function drawSettings(s) {
-  prefs = s; applyTheme();
+  prefs = s; applyTheme(); applyNav();
   const seg = (key, label, opts) => `<div class="seg" role="group" aria-label="${label}">${opts.map(([v, l]) =>
     `<button data-set="${key}" data-val="${v}" aria-pressed="${(s[key] || opts[0][0]) === v}" class="${(s[key] || opts[0][0]) === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   const dis = s.pinned ? 'disabled' : '';

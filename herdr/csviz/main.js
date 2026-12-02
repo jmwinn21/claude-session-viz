@@ -224,7 +224,10 @@ export default class Csviz extends View {
       div().flex_1(),
       ...(["Session", "Live", "Settings"].includes(this.tab) ? [] : [
         div().w(130).child(field(t, this.from)), div().w(130).child(field(t, this.to)),
-        btn("clear", "Clear filters", !!this.range, (_e, cx) => this.clearFilters(cx)), div().w(8)]),
+        btn("clear", "Clear filters", !!this.range, (_e, cx) => this.clearFilters(cx)),
+        ...(on("range.presets") ? PRESETS.map(([l, v]) => btn(`preset-${v}`, l, this.from.value() === presetFrom(v) && !this.to.value(), (_e, cx) => {
+          this.from.set_value(presetFrom(v)); this.to.set_value(""); this.applyRange(cx);
+        })) : []), div().w(8)]),
       div().text_size(12).text_color(this.rangeErr ? t.blocked : t.dim).pr(8).child(this.rangeErr || (this.loading ? "Importing sessions…" : this.stats ? `${this.sessions.length} sessions${this.range ? " in range" : ""}, ${this.stats.sync.Parsed} new` : "")),
       btn("refresh", "Import new sessions", false, (_e, cx) => this.load(cx)),
     ]);
@@ -623,6 +626,14 @@ function indexGraph(els) {
     else { nodes.push(d); byId[d.id] = d; }
   }
   return { nodes, edges, byId };
+}
+
+// quick ranges in the header (Settings: range.presets); presetFrom gives the From date
+const PRESETS = [["7d", "7"], ["30d", "30"], ["90d", "90"], ["Month", "month"]];
+function presetFrom(v) {
+  const d = new Date();
+  if (v === "month") d.setDate(1); else d.setDate(d.getDate() - +v + 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 function btn(id, label, on, click) {

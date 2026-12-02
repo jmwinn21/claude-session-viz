@@ -39,4 +39,7 @@ var Features = []Feature{
 	{"insights.allow", "Insights", "Permission allowlist suggestions"},
 	{"insights.failures", "Insights", "Failing tool calls"},
 	{"view.graph", "Graph", "Graph view"},
+	{"range.presets", "Dates", "Quick ranges: 7, 30, 90 days, this month"},
+	{"range.url", "Dates", "Keep the dates in the page address (browser and desktop)"},
+	{"ui.press", "Look", "Buttons shrink a little when pressed (browser and desktop)"},
 }

@@ -155,7 +155,18 @@ session, API requests. Lines go to `csviz.log` next to the archive (emptied at s
 
 The header has **From** and **To** dates. They apply to every view but Live, Session and Settings:
 the Sessions list, Note, Cost, Tools, Explore, Insights and the graph. **Clear filters** empties the
-dates and the search boxes. In the TUI: `F` and `T` edit the dates (Enter applies), `x` clears.
+dates and the search boxes, and is greyed out while nothing is filtered. A From date after the To
+date is read as the days between them. In the TUI: `F` and `T` edit the dates (Enter applies), `x`
+clears.
+
+- **Quick ranges:** 7, 30 and 90 days, and this month, under the dates (`D` cycles through them in
+  the TUI). Settings → Show → Dates → Quick ranges turns them off.
+- **Dates in the address** (browser and desktop): the page keeps them as `#from=…&to=…`, so a reload
+  or a link opens on the same range. Settings → Show → Dates turns it off.
+- **Keyboard:** Tab reaches session rows, skill rows, heatmap days and swimlane bars; Enter or
+  Space opens them.
+- The heatmaps (sessions per day, cost by hour) have a legend from the lightest to the darkest shade.
+- Settings → Show → Look → "Buttons shrink a little when pressed" turns off the press effect.
 
 ### Graph controls (desktop and browser)
 
@@ -290,7 +301,7 @@ list connect sessions that share notes.
 ## Keys (TUI)
 
 `tab`/`shift+tab` switch view (the last one is Live), `/` filter (3+ letters also search prompts),
-`F`/`T` from and to date (Enter applies), `x` clear the dates and the filter,
+`F`/`T` from and to date (Enter applies), `D` quick ranges, `x` clear the dates and the filter,
 `enter` open session, `esc` back, `1`-`9` open that note in your viewer, `R` resume the session in
 Claude Code, `r` import new sessions, `q` quit.
 

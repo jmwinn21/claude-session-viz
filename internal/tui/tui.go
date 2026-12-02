@@ -56,6 +56,7 @@ type ui struct {
 	vp       viewport.Model
 	status   string
 	applied  [2]string // from and to as last applied, so esc can undo an edit
+	preset   int       // the next quick range D applies, an index into presets
 }
 
 func Run(m *model.Model) error {
@@ -68,6 +69,12 @@ func Run(m *model.Model) error {
 }
 
 func (u *ui) Init() tea.Cmd { return nil }
+
+// presets are the quick ranges D cycles through; days 0 is this month
+var presets = []struct {
+	name string
+	days int
+}{{"last 7 days", 7}, {"last 30 days", 30}, {"last 90 days", 90}, {"this month", 0}}
 
 func dateInput() textinput.Model {
 	t := textinput.New()
@@ -253,6 +260,20 @@ func (u *ui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			in.Focus()
 			in.CursorEnd()
 			return u, textinput.Blink
+		case k == "D" && u.m.Snap().Shows("range.presets"): // quick ranges, one per press
+			p := presets[u.preset%len(presets)]
+			u.preset++
+			d := time.Now().AddDate(0, 0, 1-p.days)
+			if p.days == 0 {
+				d = d.AddDate(0, 0, 1-d.Day()) // this month
+			}
+			u.from.SetValue(d.Format("2006-01-02"))
+			u.to.SetValue("")
+			u.applied = [2]string{u.from.Value(), ""}
+			u.status = "dates: " + p.name
+			u.reload()
+			u.setContent()
+			return u, nil
 		case k == "x": // clear filters: dates and the Sessions filter
 			u.from.SetValue("")
 			u.to.SetValue("")
@@ -312,7 +333,11 @@ func (u *ui) View() string {
 		tabs = append(tabs, st.Render(n))
 	}
 	if u.tab != 1 && u.tab != liveTab { // the dates don't apply to Session and Live
-		tabs = append(tabs, dimT.Render("   F from ")+u.from.View()+dimT.Render("  T to ")+u.to.View()+dimT.Render("  x clear"))
+		keys := "  x clear"
+		if snap.Shows("range.presets") {
+			keys += "  D 7/30/90 days, month"
+		}
+		tabs = append(tabs, dimT.Render("   F from ")+u.from.View()+dimT.Render("  T to ")+u.to.View()+dimT.Render(keys))
 	}
 	body := u.vp.View()
 	if u.tab == 0 {
@@ -321,7 +346,7 @@ func (u *ui) View() string {
 			body = heatmap(snap) + body
 		}
 	}
-	help := "tab: switch  /: filter (3+ letters search prompts too)  F/T: from/to date  x: clear filters  enter: open  esc: back  1-9: open note  R: resume in claude  r: refresh  q: quit"
+	help := "tab: switch  /: filter (3+ letters search prompts too)  F/T: from/to date  D: quick ranges  x: clear filters  enter: open  esc: back  1-9: open note  R: resume in claude  r: refresh  q: quit"
 	return lipgloss.JoinHorizontal(lipgloss.Top, tabs...) + "\n" + body + "\n" + dimT.Render(u.status+"   "+help)
 }
 
