@@ -37,6 +37,9 @@ func args(t *testing.T, out string) string {
 }
 
 func TestTerminalUnsetFallsBackToSystemTerminal(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		t.Skip("macOS has no x-terminal-emulator fallback")
+	}
 	out := fakeBin(t, "x-terminal-emulator")
 	t.Setenv("TERMINAL", "")
 	if err := Note("command", "$TERMINAL -e nvim {path}", "", "/v/a b.md"); err != nil {

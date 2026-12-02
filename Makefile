@@ -7,7 +7,7 @@ app:  ## desktop build; Linux needs gtk3 + webkit2gtk-4.1 (on macOS/Windows drop
 # static one, and copies it to BINDIR.
 BINDIR ?= $(HOME)/.local/bin
 install:
-	@if [ "$$(uname)" = Darwin ]; then go build -tags desktop,production -o bin/csviz ./cmd/csviz; \
+	@if [ "$$(uname)" = Darwin ]; then CGO_LDFLAGS="-framework UniformTypeIdentifiers" go build -tags desktop,production -o bin/csviz ./cmd/csviz; \
 	elif pkg-config --exists gtk+-3.0 webkit2gtk-4.1 2>/dev/null; then $(MAKE) --no-print-directory app; \
 	else echo "GTK or WebKit not found: building without the desktop window (csviz app)"; $(MAKE) --no-print-directory tui; fi
 	mkdir -p $(BINDIR) && cp bin/csviz $(BINDIR)/csviz
