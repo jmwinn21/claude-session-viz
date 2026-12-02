@@ -11,7 +11,10 @@ const spans = parts => parts.filter(Boolean).map(p => `<span>${p}</span>`).join(
 // opens a note in the viewer chosen in Settings (Obsidian, the system app or a command)
 const openFile = id => api('/api/open', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ID: id }) })
   .catch(e => ($('#status').textContent = 'Could not open note: ' + e.message));
-let bigNote = '', stats = {}, sessions = [], els = null, hl = null, lastClick = {};
+// rng: the header's date range as a query string, e.g. "from=2026-01-01&to=2026-01-31", or ""
+const rng = () => new URLSearchParams([['from', $('#from').value], ['to', $('#to').value]].filter(([, v]) => v)).toString();
+const withRng = p => { const r = rng(); return r ? p + (p.includes('?') ? '&' : '?') + r : p; };
+let bigNote = '', curNote = '', stats = {}, sessions = [], els = null, hl = null, lastClick = {};
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // on: whether Settings shows a feature (config.toml hide = [...]); a hidden view drops its tab
@@ -39,8 +42,9 @@ document.addEventListener('click', e => {
 });
 
 async function load() {
-  sessions = await api('/api/sessions');
-  const st = stats = await api('/api/stats');
+  $('#range').classList.toggle('set', !!rng());
+  sessions = await api(withRng('/api/sessions'));
+  const st = stats = await api(withRng('/api/stats'));
   $('#status').innerHTML = spans([
     `${sessions.length} sessions`,
     `${st.sync.Parsed} imported`,
@@ -65,7 +69,15 @@ async function load() {
   if (sg) { sg.kill(); sg = null; }
   els = null;
   if (!$('#graph').hidden) drawGraph();
+  if (curNote) openNote(curNote, true);
 }
+
+// The header's dates apply to every view but Live and Session; Clear also empties the search boxes.
+$('#from').onchange = $('#to').onchange = () => { hitsFor = ''; load(); };
+$('#clear').onclick = () => {
+  for (const id of ['#from', '#to', '#q', '#proj', '#gq']) $(id).value = '';
+  hitsFor = ''; rowLimit = 200; load();
+};
 
 function drawHeatmap(byDay) {
   const counts = Object.fromEntries(byDay.map(d => [d.Key, d.Sessions]));
@@ -90,7 +102,7 @@ function drawSessions() {
   // 3+ letters also search prompts on the server; the list redraws when the answer comes back
   if (on('sessions.search') && q.length >= 3 && hitsFor !== q) {
     clearTimeout(searchT);
-    searchT = setTimeout(() => api('/api/search?q=' + encodeURIComponent(q)).then(r => {
+    searchT = setTimeout(() => api(withRng('/api/search?q=' + encodeURIComponent(q))).then(r => {
       if ($('#q').value.toLowerCase() !== q) return;
       hits = Object.fromEntries(r.map(h => [h.id, h.snippets || []])); hitsFor = q; drawSessions();
     }), 200);
@@ -182,9 +194,10 @@ function copy(text, btn) {
 const touchedOnly = ss => ss.filter(s => s.kind !== 'related');
 
 // Note: every session linked to one note, newest first
-async function openNote(id) {
+async function openNote(id, stay) {
   let d;
-  try { d = await api('/api/note?id=' + encodeURIComponent(id)); }
+  curNote = id;
+  try { d = await api(withRng('/api/note?id=' + encodeURIComponent(id))); }
   catch (e) { $('#status').textContent = 'Could not load note: ' + e.message; return; }
   const kinds = d.sessions.reduce((a, s) => (a[s.kind === 'related' ? 'related' : 'touched']++, a), { touched: 0, related: 0 });
   $('#note').innerHTML = `<h2>${esc(d.title)}</h2>
@@ -193,7 +206,8 @@ async function openNote(id) {
     <p><button class="btn" data-file="${esc(d.id)}">Open note</button> ${(d.topics || []).map(t => `<span class="tag">${esc(t)}</span>`).join(' ')}</p>
     ${d.sessions.length ? `<table><thead><tr><th>Start</th><th>Project</th><th>Title</th><th>Link</th><th class="num">Cost</th></tr></thead><tbody>${d.sessions.map(s =>
       `<tr data-id="${esc(s.id)}"><td>${esc(s.start)}</td><td>${esc(base(s.project))}</td><td>${esc(s.title)}</td><td><span class="tag ${esc(s.kind)}">${esc(s.kind === 'related' ? 'topic match' : s.kind)}</span></td><td class="num">${usd(s.cost)}</td></tr>`).join('')}</tbody></table>`
-      : '<p class="dim">No session links to this note.</p>'}`;
+      : `<p class="dim">No session links to this note${rng() ? ' in these dates' : ''}.</p>`}`;
+  if (stay) return;
   show('note');
   window.scrollTo(0, 0);
 }
@@ -296,20 +310,20 @@ function drawTools(st) {
 const HELP = 'Untick a type in the legend to hide it. Scroll to zoom, drag to pan. Click to highlight neighbours, double-click to open. Find: Enter jumps to the first match. Thick line: note touched. Thin line: topic match.';
 
 async function drawGraph() {
-  if (!els) { els = await api('/api/graph'); buildFilters(); }
+  if (!els) { els = await api(withRng('/api/graph')); buildFilters(); }
   $('#ghelp').textContent = bigNote + HELP;
   draw2d();
 }
 
 
-// visible returns the elements left after the filters: sessions by project and date, notes by
+// visible returns the elements left after the filters: sessions by project, notes by
 // vault, edges by kind, then drops notes, topics and projects left with no visible edge.
 function visible() {
-  const v = $('#gv').value, p = $('#gp').value, from = $('#gfrom').value, to = $('#gto').value;
+  const v = $('#gv').value, p = $('#gp').value, from = gcut;
   const kinds = new Set([...document.querySelectorAll('#gfilters [data-kind]:checked')].map(c => c.dataset.kind));
   const types = new Set([...document.querySelectorAll('.legend [data-type]:checked')].map(c => c.dataset.type));
   const ok = new Set(els.filter(e => !e.data.source).map(e => e.data).filter(d => !types.has(d.type) ? false :
-    d.type === 'session' ? !(p && d.project !== p) && !(from && d.date < from) && !(to && d.date > to)
+    d.type === 'session' ? !(p && d.project !== p) && !(from && d.date < from)
       : !(v && d.type === 'note' && d.vault !== v)).map(d => d.id));
   // topic and project edges follow their node type's toggle in the legend
   let edges = els.filter(e => e.data.source && (kinds.has(e.data.kind) || e.data.kind === 'topic' || e.data.kind === 'project') && ok.has(e.data.source) && ok.has(e.data.target));
@@ -359,7 +373,7 @@ function redraw() { if (!els) return; draw2d(); find(false); }
 
 // Flat graph: Sigma (WebGL) on a graphology graph laid out by ForceAtlas2. Positions are kept by node
 // id, so changing a filter moves only the nodes that are new to the view.
-let sg = null, fa2 = null, pos = {};
+let sg = null, fa2 = null, pos = {}, gcut = '';
 const FA2 = () => graphologyLibrary.layoutForceAtlas2;
 // Labels setting: how many node names Sigma draws at once (hover always shows one)
 const LABELS = {
@@ -440,19 +454,18 @@ function buildFilters() {
   const vals = (type, key) => [...new Set(els.filter(e => e.data.type === type).map(e => e.data[key]))].sort();
   const sel = (id, label, opts, fmt = x => x) => `<select id="${id}" aria-label="${label}"><option value="">${label}</option>${opts.map(o => `<option value="${esc(o)}">${esc(fmt(o))}</option>`).join('')}</select>`;
   $('#gfilters').innerHTML = sel('gv', 'All vaults', vals('note', 'vault')) + sel('gp', 'All projects', vals('session', 'project'), base) +
-    '<input type="date" id="gfrom" aria-label="From date"> to <input type="date" id="gto" aria-label="To date">' +
     [['touched', 'Touched'], ['related', 'Topic match'], ['wikilink', 'Wikilinks']]
       .map(([k, l]) => `<label><input type="checkbox" data-kind="${k}" checked> ${l}</label>`).join(' ');
   loadGraphPrefs();
   // edge kinds above, node types in the legend: either one refilters
   $('#gfilters').onchange = $('.legend').onchange = redraw;
-  // Large graphs lay out slowly; start them on the last 90 days. Clearing "From" shows everything.
-  bigNote = '';
-  if (els.filter(e => !e.data.source).length > 1500) {
+  // Large graphs lay out slowly: with no From date in the header, the graph starts on the last 90 days
+  gcut = '';
+  if (els.filter(e => !e.data.source).length > 1500 && !$('#from').value) {
     const d = new Date(); d.setDate(d.getDate() - 90);
-    $('#gfrom').value = d.toLocaleDateString('sv');
-    bigNote = 'Large graph: showing the last 90 days. Clear the From date to see everything. ';
+    gcut = d.toLocaleDateString('sv');
   }
+  bigNote = gcut ? `Large graph: showing sessions since ${gcut}. Set a From date in the header to choose another range. ` : '';
 }
 
 
@@ -519,7 +532,7 @@ function drawExplore() {
 }
 
 function lanes() {
-  const now = Date.now(), from = laneDays ? now - laneDays * 864e5 : Math.min(now - 864e5, ...sessions.map(s => Date.parse(s.start.replace(' ', 'T'))));
+  const now = $('#to').value ? Date.parse($('#to').value + 'T23:59:59') : Date.now(), from = laneDays ? now - laneDays * 864e5 : Math.min(now - 864e5, ...sessions.map(s => Date.parse(s.start.replace(' ', 'T'))));
   const ss = sessions.filter(s => Date.parse(s.start.replace(' ', 'T')) >= from);
   if (!ss.length) return '<p class="dim">No sessions in this range.</p>';
   const projs = [...new Set(ss.map(s => s.project))].sort((a, b) => ss.filter(s => s.project === b).length - ss.filter(s => s.project === a).length);

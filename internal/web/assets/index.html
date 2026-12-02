@@ -10,6 +10,11 @@
 <body>
 <nav>
   <b class="brand">csviz</b>
+  <div id="range" role="group" aria-label="Date range for every view but Live and Session">
+    <label>From <input type="date" id="from"></label>
+    <label>To <input type="date" id="to"></label>
+    <button id="clear" title="Clear the dates and the search filters">Clear filters</button>
+  </div>
   <button data-tab="overview" class="on">Sessions</button>
   <button data-tab="session">Session</button>
   <button data-tab="note">Note</button>
