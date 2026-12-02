@@ -85,6 +85,8 @@ export default class Csviz extends View {
     this.viewerCmd.on("submit", (_e, cx) => this.save({ viewer_cmd: this.viewerCmd.value().trim() }, cx));
     this.vaultPath = InputState.new({ placeholder: "Vault folder, e.g. ~/work-vault" });
     this.vaultPath.on("submit", (_e, cx) => this.addVault(this.vaultPath.value(), cx));
+    this.fontName = InputState.new({ placeholder: "Or a font on this machine, e.g. Inter" });
+    this.fontName.on("submit", (_e, cx) => this.saveFont(cx));
     this.skills = InputState.new({ placeholder: "e.g. daily-brief, morning" });
     this.skills.on("submit", (_e, cx) => this.saveSkills(cx));
     this.projects = InputState.new({ placeholder: "~/.claude/projects" });
@@ -192,11 +194,14 @@ export default class Csviz extends View {
     this.skills.set_value(s.ignore_skills.join(", "));
     this.viewerCmd.set_value(s.viewer_cmd || "");
     this.projects.set_value(s.projects);
+    this.fontName.set_value(FONTS.some(([v]) => v === s.font) ? "" : s.font || "");
   }
+
+  saveFont(cx) { const f = this.fontName.value().trim(); if (f) this.save({ font: f }, cx); }
 
   // save writes settings with `csviz set`. Theme and colours apply at once; the rest re-imports.
   save(body, cx) {
-    const quick = Object.keys(body).every((k) => ["theme", "palette", "viewer", "viewer_cmd", "debug", "hide"].includes(k));
+    const quick = Object.keys(body).every((k) => ["theme", "palette", "font", "viewer", "viewer_cmd", "debug", "hide"].includes(k));
     if (quick) prefs = this.prefs = { ...this.prefs, ...body };
     this.notice = quick ? "" : "Saving and re-reading your notes…";
     cx.notify();
@@ -236,7 +241,8 @@ export default class Csviz extends View {
     else if (this.error && !this.sessions) body = empty(t, `csviz failed: ${this.error}`);
     else if (!this.sessions) body = empty(t, "Loading sessions…");
     else body = { Sessions: this.list, Session: this.session, Live: this.liveView, Cost: this.cost, Tools: this.tools, Explore: this.explore, Insights: this.insights, Graph: this.graphView, Settings: this.settingsView }[this.tab].call(this, t, cx);
-    return v_flex().id("root").size_full().bg(t.surface).text_color(t.foreground).text_size(13)
+    const font = prefs.font && !FONTS.some(([v]) => v === prefs.font) ? prefs.font : "";
+    return v_flex().id("root").size_full().when(!!font, (d) => d.font_family(font)).bg(t.surface).text_color(t.foreground).text_size(13)
       .on_size_change((size, cx) => { this.size = size; cx.notify(); })
       .child(head).child(div().flex_1().min_h(0).child(body));
   }
@@ -579,6 +585,9 @@ export default class Csviz extends View {
       div().text_color(t.muted).child(`Saved to ${s.configPath} and shared by the terminal UI, the desktop app, the browser view and this mod.`),
       head3("Appearance"), seg("theme", [["system", "Follow Herdr"], ["light", "Light"], ["dark", "Dark"]]),
       head3("Colours"), seg("palette", [["csviz", "csviz"], ["omatic", "Omatic"]]),
+      head3("Font"), seg("font", FONTS),
+      div().text_color(t.dim).child("Herdr keeps its own font for csviz, System and Monospace; a font name applies here too."),
+      row(this.fontName, "save-font", "Use font", (_e, cx) => this.saveFont(cx)),
       head3("Obsidian vaults"),
       off ? div().text_color(t.dim).child("csviz was started with --vault or --projects, so vaults and the projects folder can't change here.") : null,
       ...s.vaults.map((v, i) => h_flex().gap(10).px(10).py(6).rounded(6).bg(t.raised).items_center().children([
@@ -627,6 +636,10 @@ function indexGraph(els) {
   }
   return { nodes, edges, byId };
 }
+
+// Settings → Font. ponytail: Herdr uses only a named font; the presets keep Herdr's, as there is no
+// embedded Bricolage or generic monospace name in GPUI here.
+const FONTS = [["csviz", "csviz"], ["system", "System"], ["mono", "Monospace"]];
 
 // quick ranges in the header (Settings: range.presets); presetFrom gives the From date
 const PRESETS = [["7d", "7"], ["30d", "30"], ["90d", "90"], ["Month", "month"]];

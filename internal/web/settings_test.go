@@ -40,12 +40,15 @@ func TestSaveSettings(t *testing.T) {
 		}
 	}
 	// a vault already listed but missing on this machine is kept; a new one must exist
-	if code := post(`{"theme":"dark","palette":"omatic","hide":["cost.hours","cost.hours"],"ignore_skills":[" /daily-brief",""],"vaults":["` + gone + `","` + vault + `"]}`); code != 200 {
+	if code := post(`{"theme":"dark","palette":"omatic","font":"Inter Display","hide":["cost.hours","cost.hours"],"ignore_skills":[" /daily-brief",""],"vaults":["` + gone + `","` + vault + `"]}`); code != 200 {
 		t.Fatalf("save: %d", code)
 	}
 	c, _ = config.Load(cfgPath)
-	if c.Theme != "dark" || c.Palette != "omatic" || len(c.IgnoreSkills) != 1 || c.IgnoreSkills[0] != "daily-brief" || len(c.Vaults) != 2 || c.Vaults[1] != vault || len(c.Hide) != 1 {
+	if c.Theme != "dark" || c.Palette != "omatic" || c.Font != "Inter Display" || len(c.IgnoreSkills) != 1 || c.IgnoreSkills[0] != "daily-brief" || len(c.Vaults) != 2 || c.Vaults[1] != vault || len(c.Hide) != 1 {
 		t.Fatalf("config = %+v", c)
+	}
+	if post(`{"font":"x\"; } body { color: red"}`) != http.StatusBadRequest {
+		t.Fatal("a font name with CSS in it was saved")
 	}
 	m.Pinned = true
 	if post(`{"vaults":[]}`) != http.StatusBadRequest {

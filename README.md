@@ -72,7 +72,7 @@ csviz serve                 # browser view at http://127.0.0.1:8765
 csviz serve --addr :9000    # another port; anything but 127.0.0.1 exposes your sessions to the network
 csviz vault [list|add|rm]   # linked Obsidian vaults, see below
 csviz json /api/sessions    # print API data as JSON, for scripts
-csviz set '{"theme":"dark"}'  # change settings (keys: theme, palette, vaults, ignore_skills, projects, viewer, viewer_cmd, debug, hide)
+csviz set '{"theme":"dark"}'  # change settings (keys: theme, palette, font, vaults, ignore_skills, projects, viewer, viewer_cmd, debug, hide)
 csviz open NOTE_ID          # open a note (id from /api/session or /api/graph) with your viewer
 csviz digest                # write a note of the last 7 days' sessions into <first vault>/csviz/
 ```
@@ -112,7 +112,8 @@ Insights inside Tools; the Herdr mod all but Note):
   allow yet, ready to paste, and failing tool calls grouped by command with the latest error.
 - **Graph** (desktop, browser and Herdr): sessions, notes, topics and projects, and the links between them.
 - **Settings** (desktop, browser and Herdr): appearance (follow the system, or Herdr in the mod;
-  light; dark), colours (csviz or Omatic), linked vaults, hidden skills, the Claude Code projects
+  light; dark), colours (csviz or Omatic), font (csviz, System, Monospace or any installed font by
+  name; Herdr applies only a name, the TUI uses the terminal's font), linked vaults, hidden skills, the Claude Code projects
   folder, the note viewer, diagnostic logs and **Show**: tick off any view or section you don't use
   and every front end hides it. Changes are saved to `config.toml`; from scripts, use `csviz set '{"theme":"dark"}'`.
   Started with `--vault` or `--projects`, csviz keeps those for the run and greys out vaults and
@@ -203,6 +204,7 @@ projects = "~/.claude/projects"            # default
 vaults   = ["~/notes", "~/work-vault"]
 theme    = "system"                        # system, light or dark (desktop, browser, Herdr mod)
 palette  = "csviz"                         # csviz or omatic
+font     = "csviz"                         # csviz, system, mono, or a font name such as "Inter"
 ignore_skills = ["daily-brief"]            # hide sessions that ran these skills or slash commands
 viewer   = "command"                       # obsidian (default), system or command
 viewer_cmd = "code {path}"                 # for viewer = "command"

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -18,6 +19,9 @@ type vaultOut struct {
 	Path  string `json:"path"`
 	Found bool   `json:"found"`
 }
+
+// fontName keeps a font name safe to put in CSS: no quotes, semicolons or braces
+var fontName = regexp.MustCompile(`^[\p{L}\p{N} ._-]{1,64}$`)
 
 func isDir(p string) bool { fi, err := os.Stat(p); return err == nil && fi.IsDir() }
 
@@ -36,7 +40,7 @@ func settings(m *model.Model) (map[string]any, error) {
 		}
 		return l
 	}
-	return map[string]any{"ignore_skills": list(c.IgnoreSkills), "theme": c.Theme, "palette": c.Palette, "projects": config.Contract(c.Projects),
+	return map[string]any{"ignore_skills": list(c.IgnoreSkills), "theme": c.Theme, "palette": c.Palette, "font": c.Font, "projects": config.Contract(c.Projects),
 		"vaults": vaults, "configPath": m.ConfigPath, "pinned": m.Pinned, "viewer": c.Viewer, "viewer_cmd": c.ViewerCmd,
 		"debug": list(c.Debug), "debugCategories": diag.Categories, "hide": list(c.Hide), "features": Features, "logPath": diag.Path()}, nil
 }
@@ -56,6 +60,12 @@ func saveSettings(m *model.Model, body map[string]json.RawMessage) error {
 				return fmt.Errorf("%s must be one of %v", key, ok)
 			}
 			set[key] = v
+		case "font":
+			var v string
+			if json.Unmarshal(raw, &v) != nil || !fontName.MatchString(strings.TrimSpace(v)) {
+				return fmt.Errorf("font must be csviz, system, mono or a font name of letters, digits, spaces and - _ .")
+			}
+			set[key] = strings.TrimSpace(v)
 		case "projects":
 			var v string
 			if json.Unmarshal(raw, &v) != nil || !isDir(config.Expand(v)) {

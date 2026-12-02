@@ -450,7 +450,7 @@ function draw2d() {
   // small graphs settle at once; big ones lay out in a background worker so the window stays responsive
   if (G.order < 1500) FA2().assign(G, { iterations: fresh ? 300 : 50, settings });
   sg = new Sigma(G, $('#cy'), {
-    labelFont: 'Bricolage, sans-serif', labelSize: 12, labelWeight: '500', labelColor: { color: css('--ink') },
+    labelFont: css('--font'), labelSize: 12, labelWeight: '500', labelColor: { color: css('--ink') },
     ...LABELS[$('#glabels').value], stagePadding: 90, zIndex: true, allowInvalidContainer: true, defaultDrawNodeHover: drawHover,
     nodeReducer: (id, a) => !hl || hl.has(id) ? { ...a, zIndex: hl ? 1 : 0 } : { ...a, color: css('--faded'), label: '', zIndex: 0 },
     edgeReducer: (id, a) => hl ? (hl.has(G.source(id)) && hl.has(G.target(id)) ? a : { ...a, hidden: true }) : $('#gquiet').checked ? { ...a, hidden: true } : a,
@@ -513,7 +513,10 @@ function applyTheme() {
   const r = document.documentElement;
   if (prefs.theme === 'light' || prefs.theme === 'dark') r.dataset.theme = prefs.theme; else delete r.dataset.theme;
   if (prefs.palette === 'omatic') r.dataset.palette = 'omatic'; else delete r.dataset.palette;
-  try { localStorage.setItem('prefs', JSON.stringify({ theme: prefs.theme, palette: prefs.palette, hide: prefs.hide })); } catch { }
+  const f = prefs.font;
+  if (!f || f === 'csviz') r.style.removeProperty('--font');
+  else r.style.setProperty('--font', f === 'system' ? 'system-ui, sans-serif' : f === 'mono' ? 'ui-monospace, Menlo, Consolas, monospace' : `"${f}", system-ui, sans-serif`);
+  try { localStorage.setItem('prefs', JSON.stringify({ theme: prefs.theme, palette: prefs.palette, font: prefs.font, hide: prefs.hide })); } catch { }
   // graph colours are read from CSS when drawn, so redraw them
   if (sg) { sg.kill(); sg = null; }
   if (!$('#graph').hidden) drawGraph();
@@ -530,6 +533,8 @@ function drawSettings(s) {
   $('#settings').innerHTML = `<h2>Settings</h2><p class="dim">Saved to ${esc(s.configPath)} and shared by the terminal UI, the desktop app, the browser view and the Herdr mod.</p>
     <h3>Appearance</h3>${seg('theme', 'Appearance', [['system', 'Follow system'], ['light', 'Light'], ['dark', 'Dark']])}
     <h3>Colours</h3>${seg('palette', 'Colours', [['csviz', 'csviz'], ['omatic', 'Omatic']])}
+    <h3>Font</h3>${seg('font', 'Font', FONTS)}
+    <form id="fset" class="bar"><input name="p" value="${esc(FONTS.some(([v]) => v === s.font) ? '' : s.font)}" placeholder="Or a font on this machine, e.g. Inter" aria-label="Font name"><button class="btn">Use font</button></form>
     <h3>Obsidian vaults</h3>${lock}
     <ul>${s.vaults.map(v => `<li><span>${esc(v.path)}${v.found ? '' : ' <span class="tag">not found on this machine</span>'}</span><button class="btn link" data-rm="${esc(v.path)}" ${dis}>Remove</button></li>`).join('') || '<li class="dim">No vaults linked. Link one to connect sessions to your notes.</li>'}</ul>
     <form id="vadd"><input name="p" placeholder="Vault folder, e.g. ~/notes" aria-label="Vault folder" ${dis}><button class="btn" ${dis}>Link vault</button></form>
@@ -614,6 +619,8 @@ function drawInsights(st) {
   if ($('#allowcopy')) $('#allowcopy').onclick = () => navigator.clipboard?.writeText(JSON.stringify(allow, null, 2)).then(() => ($('#allowcopy').textContent = 'Copied'));
 }
 
+// csviz is the embedded Bricolage; any other value is a font name the system must have
+const FONTS = [['csviz', 'csviz'], ['system', 'System'], ['mono', 'Monospace']];
 const VIEWERS = [['VS Code', 'code {path}'], ['Neovim in a terminal', '$TERMINAL -e nvim {path}'], ['Emacs', 'emacsclient -n {path}'], ['Zed', 'zed {path}'], ['Sublime Text', 'subl {path}']];
 const DEBUG = { import: 'Session import', vault: 'Vault indexing', links: 'Note links per session', api: 'API requests' };
 
@@ -645,6 +652,7 @@ $('#settings').onsubmit = e => {
   e.preventDefault();
   const p = e.target.p.value.trim();
   if (e.target.id === 'sskip') saveSetting({ ignore_skills: p.split(',') });
+  else if (e.target.id === 'fset') { if (p) saveSetting({ font: p }); }
   else if (e.target.id === 'vcmd') saveSetting({ viewer_cmd: p });
   else if (p) saveSetting(e.target.id === 'vadd' ? { vaults: [...prefs.vaults.map(v => v.path), p] } : { projects: p });
 };
