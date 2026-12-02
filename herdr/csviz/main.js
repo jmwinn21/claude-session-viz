@@ -74,6 +74,11 @@ export default class Csviz extends View {
     this.filter = InputState.new({ placeholder: "Filter by title, project or date; Enter also searches your prompts" });
     this.filter.on("change", (_e, cx) => cx.notify());
     this.filter.on("submit", (_e, cx) => this.search(cx));
+    // the header's date range, YYYY-MM-DD; Enter applies it to every view but Session, Live and Settings
+    this.from = InputState.new({ placeholder: "From YYYY-MM-DD" });
+    this.to = InputState.new({ placeholder: "To YYYY-MM-DD" });
+    for (const f of [this.from, this.to]) f.on("submit", (_e, cx) => this.applyRange(cx));
+    this.range = "";
     this.find = InputState.new({ placeholder: "Find in graph" });
     this.find.on("change", (_e, cx) => cx.notify());
     this.viewerCmd = InputState.new({ placeholder: "code {path}" });
@@ -98,12 +103,31 @@ export default class Csviz extends View {
     return r.stdout;
   }
 
+  // rng appends the applied date range to an API path
+  rng(p) { return this.range ? p + (p.includes("?") ? "&" : "?") + this.range : p; }
+
+  applyRange(cx) {
+    const d = [this.from.value().trim(), this.to.value().trim()];
+    if (d.some((x) => x && !/^\d{4}-\d{2}-\d{2}$/.test(x))) { this.rangeErr = "Dates look like 2026-01-31"; cx.notify(); return; }
+    this.rangeErr = null;
+    const r = [["from", d[0]], ["to", d[1]]].filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join("&");
+    if (r === this.range) return;
+    this.range = r; this.hitsFor = "";
+    this.load(cx);
+  }
+
+  clearFilters(cx) {
+    for (const f of [this.from, this.to, this.filter, this.find]) f.set_value("");
+    this.rangeErr = null; this.hitsFor = "";
+    if (this.range) { this.range = ""; this.load(cx); } else cx.notify();
+  }
+
   load(cx) {
     this.loading = true;
     this.error = null;
     cx.spawn(async (cx) => {
       try {
-        const [sessions, stats, graph, prefsNow] = JSON.parse(await this.csviz(["json", "/api/sessions", "/api/stats", "/api/graph?layout=1", "/api/settings"]));
+        const [sessions, stats, graph, prefsNow] = JSON.parse(await this.csviz(["json", this.rng("/api/sessions"), this.rng("/api/stats"), this.rng("/api/graph?layout=1"), "/api/settings"]));
         Object.assign(this, { sessions, stats, graph: indexGraph(graph), missing: false });
         this.useSettings(prefsNow);
       } catch (e) {
@@ -142,7 +166,7 @@ export default class Csviz extends View {
     if (q.length < 3) return;
     cx.spawn(async (cx) => {
       try {
-        const r = JSON.parse(await this.csviz(["json", "/api/search?q=" + encodeURIComponent(q)]));
+        const r = JSON.parse(await this.csviz(["json", this.rng("/api/search?q=" + encodeURIComponent(q))]));
         this.hits = Object.fromEntries(r.map((h) => [h.id, h.snippets || []])); this.hitsFor = q;
       } catch (e) { this.notice = "Search failed: " + String(e.message); }
       cx.notify();
@@ -198,7 +222,10 @@ export default class Csviz extends View {
     const head = h_flex().gap(2).px(12).py(6).items_center().border_b(1).border_color(t.border).bg(t.chrome).flex_none().children([
       ...TABS.filter(tabOn).map((name) => btn(`tab-${name}`, name, this.tab === name, (_e, cx) => { this.tab = name; if (name === "Live") this.pollLive(cx); cx.notify(); })),
       div().flex_1(),
-      div().text_size(12).text_color(t.dim).pr(8).child((this.loading ? "Importing sessions…" : this.stats ? `${this.sessions.length} sessions, ${this.stats.sync.Parsed} new` : "")),
+      ...(["Session", "Live", "Settings"].includes(this.tab) ? [] : [
+        div().w(130).child(field(t, this.from)), div().w(130).child(field(t, this.to)),
+        btn("clear", "Clear filters", !!this.range, (_e, cx) => this.clearFilters(cx)), div().w(8)]),
+      div().text_size(12).text_color(this.rangeErr ? t.blocked : t.dim).pr(8).child(this.rangeErr || (this.loading ? "Importing sessions…" : this.stats ? `${this.sessions.length} sessions${this.range ? " in range" : ""}, ${this.stats.sync.Parsed} new` : "")),
       btn("refresh", "Import new sessions", false, (_e, cx) => this.load(cx)),
     ]);
     let body;

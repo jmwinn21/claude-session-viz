@@ -151,6 +151,12 @@ Settings → "Diagnostic logs" switches on categories: session import, vault ind
 session, API requests. Lines go to `csviz.log` next to the archive (emptied at start once it passes
 5 MB); "Show the log" displays the last 300. Or: `csviz set '{"debug":["import","vault"]}'`.
 
+### Date range (every front end)
+
+The header has **From** and **To** dates. They apply to every view but Live, Session and Settings:
+the Sessions list, Note, Cost, Tools, Explore, Insights and the graph. **Clear filters** empties the
+dates and the search boxes. In the TUI: `F` and `T` edit the dates (Enter applies), `x` clears.
+
 ### Graph controls (desktop and browser)
 
 - **Show or hide node types** (sessions, notes, topics, projects) with the checkboxes in the legend,
@@ -167,13 +173,15 @@ session, API requests. Lines go to `csviz.log` next to the archive (emptied at s
   hides lines until you click or find a node. These and the type and edge toggles are remembered.
   The Herdr mod has Min links, Labels and Lines on click only.
 
-Graphs with more than 1,500 nodes open on the last 90 days, with a note saying so; clear the From
-date to see everything. The flat layout arranges only the nodes the filters leave visible, and nodes keep their place when
+Graphs with more than 1,500 nodes open on the last 90 days, with a note saying so; set a From date
+in the header to choose another range. The flat layout arranges only the nodes the filters leave visible, and nodes keep their place when
 you change a filter.
 
 `csviz json` paths: `/api/sessions`, `/api/stats`, `/api/session?id=ID`, `/api/note?id=NOTE_ID`,
 `/api/search?q=TEXT`, `/api/live`, `/api/log`, `/api/graph` (add `?layout=1` for x/y positions),
-`/api/settings`. Several paths print one JSON array. `/api/live` and `/api/log` alone skip the import.
+`/api/settings`. `/api/sessions`, `/api/stats`, `/api/note`, `/api/search` and `/api/graph` take
+`from=` and `to=` (`2026-01-31`, inclusive), e.g. `csviz json '/api/stats?from=2026-11-01'`.
+Several paths print one JSON array. `/api/live` and `/api/log` alone skip the import.
 
 ## Configure
 
@@ -282,6 +290,7 @@ list connect sessions that share notes.
 ## Keys (TUI)
 
 `tab`/`shift+tab` switch view (the last one is Live), `/` filter (3+ letters also search prompts),
+`F`/`T` from and to date (Enter applies), `x` clear the dates and the filter,
 `enter` open session, `esc` back, `1`-`9` open that note in your viewer, `R` resume the session in
 Claude Code, `r` import new sessions, `q` quit.
 
