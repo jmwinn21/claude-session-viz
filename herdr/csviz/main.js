@@ -513,44 +513,67 @@ export default class Csviz extends View {
 
   // ---- Graph: positions come from csviz; scroll zooms, drag pans, click selects
 
-  // graphScene filters the graph and caches the result until a filter changes: Herdr re-renders on
-  // every state change and drag frame, and interrupts a render that runs past 50 ms.
+  // graphScene filters the graph and keeps the result between renders: Herdr re-renders on every
+  // state change, drag frame and wheel tick, and interrupts a render that runs past 50 ms. The
+  // filters build every edge into one path; Find and the selection add only a path of their edges.
   graphScene() {
     const g = this.graph, q = this.find.value().trim().toLowerCase();
-    const key = JSON.stringify([[...this.kinds], [...this.types], this.minLinks, q, !!this.hideRest, this.selected, this.quiet]);
-    if (this.scene?.g === g && this.scene.key === key) return this.scene;
-    const typed = (id) => this.types.has(g.byId[id]?.type);
-    let shownEdges = g.edges.filter((e) => (this.kinds.has(e.kind) || e.kind === "topic" || e.kind === "project") && typed(e.s) && typed(e.t));
-    // Topics without notes: topics only link to notes, so with notes hidden each session links
-    // straight to the topics of its notes (the note's link kind still applies), as in the desktop UI
-    if (!this.types.has("note") && this.types.has("topic")) {
-      const tops = {}, seen = new Set();
-      for (const e of g.edges) if (e.kind === "topic") (tops[e.s] ||= []).push(e.t);
-      for (const e of g.edges) {
-        if (!this.kinds.has(e.kind) || !typed(e.s) || !tops[e.t]) continue;
-        for (const t of tops[e.t]) if (!seen.has(e.s + "\n" + t)) { seen.add(e.s + "\n" + t); shownEdges.push({ s: e.s, t, kind: "topic" }); }
+    const bkey = JSON.stringify([[...this.kinds], [...this.types], this.minLinks, this.hideRest ? q : ""]);
+    const matches = (shown) => q ? new Set(shown.filter((n) => `${n.label} ${n.project || ""} ${n.vault || ""}`.toLowerCase().includes(q)).map((n) => n.id)) : null;
+    const around = (ids, es) => new Set([...ids, ...es.filter((e) => ids.has(e.s) || ids.has(e.t)).flatMap((e) => [e.s, e.t])]);
+    const xy = g.xy; // node positions in percent of the graph's square (indexGraph)
+    // paint_path costs one host call per command on every render, so edges that share a node are
+    // chained into one line: a line_to per edge instead of a move_to and a line_to (about 45% fewer)
+    const path = (es) => {
+      if (!es.length) return null;
+      const adj = {}, ptr = {}, used = new Uint8Array(es.length);
+      es.forEach((e, i) => { (adj[e.s] ||= []).push(i); (adj[e.t] ||= []).push(i); });
+      const next = (v) => { const l = adj[v]; let p = ptr[v] || 0; while (p < l.length && used[l[p]]) p++; ptr[v] = p; return p < l.length ? l[p] : -1; };
+      const b = PathBuilder.stroke(1);
+      // odd-degree nodes first: a chain has to end at one, so starting there leaves fewer chains
+      for (const v of Object.keys(adj).sort((x, y) => (adj[y].length % 2) - (adj[x].length % 2))) {
+        for (let i = next(v); i >= 0; i = next(v)) {
+          b.move_to(xy[v][0], xy[v][1]);
+          for (let at = v; i >= 0; i = next(at)) { used[i] = 1; at = es[i].s === at ? es[i].t : es[i].s; b.line_to(xy[at][0], xy[at][1]); }
+        }
       }
+      return b.build();
+    };
+    let base = this.scene?.g === g && this.scene.bkey === bkey ? this.scene : null;
+    if (!base) {
+      const typed = (id) => this.types.has(g.byId[id]?.type);
+      let shownEdges = g.edges.filter((e) => (this.kinds.has(e.kind) || e.kind === "topic" || e.kind === "project") && typed(e.s) && typed(e.t));
+      // Topics without notes: topics only link to notes, so with notes hidden each session links
+      // straight to the topics of its notes (the note's link kind still applies), as in the desktop UI
+      if (!this.types.has("note") && this.types.has("topic")) {
+        const tops = {}, seen = new Set();
+        for (const e of g.edges) if (e.kind === "topic") (tops[e.s] ||= []).push(e.t);
+        for (const e of g.edges) {
+          if (!this.kinds.has(e.kind) || !typed(e.s) || !tops[e.t]) continue;
+          for (const t of tops[e.t]) if (!seen.has(e.s + "\n" + t)) { seen.add(e.s + "\n" + t); shownEdges.push({ s: e.s, t, kind: "topic" }); }
+        }
+      }
+      // Min links: notes and topics need that many visible edges (one pass, like the desktop UI)
+      const deg = {};
+      for (const e of shownEdges) { deg[e.s] = (deg[e.s] || 0) + 1; deg[e.t] = (deg[e.t] || 0) + 1; }
+      let shown = g.nodes.filter((n) => this.types.has(n.type) && (n.type === "session" || (deg[n.id] || 0) >= (n.type === "project" ? 1 : this.minLinks)));
+      const kept = new Set(shown.map((n) => n.id));
+      shownEdges = shownEdges.filter((e) => kept.has(e.s) && kept.has(e.t));
+      // "Hide the rest" drops everything but Find's matches and their neighbours
+      if (q && this.hideRest) {
+        const keep = around(matches(shown), shownEdges);
+        shown = shown.filter((n) => keep.has(n.id)); shownEdges = shownEdges.filter((e) => keep.has(e.s) && keep.has(e.t));
+      }
+      base = { g, bkey, shown, shownEdges, all: path(shownEdges) };
     }
-    // Min links: notes and topics need that many visible edges (one pass, like the desktop UI)
-    const deg = {};
-    for (const e of shownEdges) { deg[e.s] = (deg[e.s] || 0) + 1; deg[e.t] = (deg[e.t] || 0) + 1; }
-    let shown = g.nodes.filter((n) => this.types.has(n.type) && (n.type === "session" || (deg[n.id] || 0) >= (n.type === "project" ? 1 : this.minLinks)));
-    const kept = new Set(shown.map((n) => n.id));
-    shownEdges = shownEdges.filter((e) => kept.has(e.s) && kept.has(e.t));
-    // Find: matches and their neighbours stand out; "Hide the rest" drops everything else
-    const hit = q ? new Set(shown.filter((n) => `${n.label} ${n.project || ""} ${n.vault || ""}`.toLowerCase().includes(q)).map((n) => n.id)) : null;
-    const around = (ids) => new Set([...ids, ...shownEdges.filter((e) => ids.has(e.s) || ids.has(e.t)).flatMap((e) => [e.s, e.t])]);
-    if (hit && this.hideRest) {
-      const keep = around(hit);
-      shown = shown.filter((n) => keep.has(n.id)); shownEdges = shownEdges.filter((e) => keep.has(e.s) && keep.has(e.t));
-    }
-    const sel = this.selected && g.byId[this.selected];
-    const near = sel ? around(new Set([sel.id])) : hit ? around(hit) : new Set();
+    const lkey = JSON.stringify([q, this.selected]);
+    if (base === this.scene && base.lkey === lkey) return base;
+    // Find: matches and their neighbours stand out; a selected node does the same for itself
+    const { shown, shownEdges } = base, hit = matches(shown), sel = this.selected && g.byId[this.selected];
+    const near = sel ? around(new Set([sel.id]), shownEdges) : hit ? around(hit, shownEdges) : new Set();
     const lit = sel || hit;
-    const isHot = (e) => sel ? e.s === sel.id || e.t === sel.id : hit.has(e.s) || hit.has(e.t);
-    const hot = lit ? shownEdges.filter(isHot) : [];
-    const cold = this.quiet ? [] : lit ? shownEdges.filter((e) => !isHot(e)) : shownEdges;
-    return (this.scene = { g, key, q, shown, hit, sel, near, lit, edges: [cold, hot], k: 0, paths: [] });
+    const hot = lit ? shownEdges.filter((e) => sel ? e.s === sel.id || e.t === sel.id : hit.has(e.s) || hit.has(e.t)) : [];
+    return (this.scene = { ...base, lkey, q, hit, sel, near, lit, hot: path(hot) });
   }
 
   graphView(t, cx) {
@@ -560,19 +583,11 @@ export default class Csviz extends View {
     const k = (Math.min(W, H) / 1100) * this.view.s;
     const px = (n) => W / 2 + this.view.ox + n.x * k, py = (n) => H / 2 + this.view.oy + n.y * k;
     const sc = this.graphScene(), { q, shown, hit, sel, near, lit } = sc;
-    // Edge paths are built around the graph's centre, so a pan only moves them; a zoom rebuilds them
-    if (sc.k !== k) {
-      sc.k = k;
-      sc.paths = sc.edges.map((es) => {
-        if (!es.length) return null;
-        const b = PathBuilder.stroke(1);
-        for (const e of es) b.move_to(g.byId[e.s].x * k, g.byId[e.s].y * k).line_to(g.byId[e.t].x * k, g.byId[e.t].y * k);
-        return b.build();
-      });
-    }
-    // ponytail: paint_path still makes one host call per path command every render, so a frame costs
-    // O(edges + nodes); a retained child view would make pans O(1) once its redraw is verified in Herdr.
-    const lines = sc.paths.map((p, i) => p && window.paint_path(p, i ? t.accent : t.border).absolute().left(W / 2 + this.view.ox).top(H / 2 + this.view.oy).size_full());
+    // Every edge in the border colour, then Find's and the selection's on top in the accent
+    // ponytail: paint_path makes one host call per path command on every render, so a frame still
+    // costs O(edges + nodes); fine at a few thousand edges.
+    const r = g.R * k, box = (p, c) => p && window.paint_path(p, c).absolute().left(W / 2 + this.view.ox - r).top(H / 2 + this.view.oy - r).w(2 * r).h(2 * r);
+    const lines = [!this.quiet && box(sc.all, t.border), box(sc.hot, t.accent)];
     const nodes = shown.map((n) => {
       const r = n.type === "session" ? 4 + Math.min(n.cost || 0, 50) / 5 : n.type === "project" ? 7 : 4;
       const dim = lit && !near.has(n.id);
@@ -684,13 +699,17 @@ export default class Csviz extends View {
 
 // ---- pieces
 
-function indexGraph(els) {
+export function indexGraph(els) {
   const nodes = [], edges = [], byId = {};
   for (const { data: d } of els) {
     if (d.source) edges.push({ s: d.source, t: d.target, kind: d.kind });
     else { nodes.push(d); byId[d.id] = d; }
   }
-  return { nodes, edges, byId };
+  // Edge paths are drawn in percent of a square around the centre, R units each way, so a pan or a
+  // zoom only moves and sizes them; xy holds each node's position in those units, formatted once
+  const R = Math.max(1, ...nodes.map((n) => Math.max(Math.abs(n.x), Math.abs(n.y))));
+  const xy = Object.fromEntries(nodes.map((n) => [n.id, [n.x, n.y].map((v) => `${(50 + (50 * v) / R).toFixed(3)}%`)]));
+  return { nodes, edges, byId, R, xy };
 }
 
 // Settings → Font. ponytail: Herdr uses only a named font; the presets keep Herdr's, as there is no

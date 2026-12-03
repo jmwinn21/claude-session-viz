@@ -1,22 +1,32 @@
 // Graph view render cost, run by herdr/graph_test.go through `herdr-app check`. Herdr interrupts a
-// render that runs past its budget (50 ms); this times a pan frame and reports it by throwing.
+// render that runs past its budget (50 ms); this times the frame after one STEP and reports it by
+// throwing. graph_test.go rewrites STEP.
 // The graph is made up, sized like a real archive: 806 nodes, 3615 edges.
-import Csviz from "./csviz.js";
+import Csviz, { indexGraph } from "./csviz.js";
+
+const STEP = "pan";
+const STEPS = {
+  pan: (v) => { v.view = { ...v.view, ox: v.view.ox + 5 }; }, // every mouse move of a drag
+  zoom: (v) => { v.view = { ...v.view, s: v.view.s * 1.1 }; }, // every wheel tick
+  find: (v) => v.find.set_value("12"), // every keystroke in Find
+  edges: () => {}, // reports how many shown edges the edge path misses or draws twice
+};
 
 function fakeGraph() {
   let seed = 1;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  const nodes = [], edges = [], byId = {};
+  const els = [];
   const add = (type, n) => Array.from({ length: n }, (_, i) => {
-    const d = { id: `${type}:${i}`, type, label: `${type} ${i}`, cost: rnd() * 30, x: rnd() * 1000 - 500, y: rnd() * 1000 - 500 };
-    nodes.push(d); byId[d.id] = d; return d.id;
+    const id = `${type}:${i}`;
+    els.push({ data: { id, type, label: `${type} ${i}`, cost: rnd() * 30, x: rnd() * 1000 - 500, y: rnd() * 1000 - 500 } });
+    return id;
   });
   const ses = add("session", 223), notes = add("note", 368), topics = add("topic", 168), projs = add("project", 47);
   const pick = (a) => a[Math.floor(rnd() * a.length)];
-  const link = (n, from, to, kind) => { for (let i = 0; i < n; i++) edges.push({ s: pick(from), t: pick(to), kind }); };
-  for (const s of ses) edges.push({ s, t: pick(projs), kind: "project" });
+  const link = (n, from, to, kind) => { for (let i = 0; i < n; i++) els.push({ data: { source: pick(from), target: pick(to), kind } }); };
+  for (const s of ses) els.push({ data: { source: s, target: pick(projs), kind: "project" } });
   link(1271, ses, topics, "topic"); link(1033, notes, notes, "wikilink"); link(666, ses, notes, "related"); link(422, ses, notes, "touched");
-  return { nodes, edges, byId };
+  return indexGraph(els);
 }
 
 export default class GraphCheck extends Csviz {
@@ -24,14 +34,23 @@ export default class GraphCheck extends Csviz {
     super.init(props, cx);
     Object.assign(this, { sessions: [], stats: { sync: { Parsed: 0 } }, tab: "Graph", graph: fakeGraph() });
     this.find.set_value("1"); // Find highlights about a third of the graph: the slowest common state
-    // check renders once, so the first render (filtering, edge paths) runs here and the timed render
-    // is a pan frame, as on every mouse move of a drag
+    // check renders once, so the first render (filtering, edge paths) runs here
     super.render(cx);
-    this.view = { ...this.view, ox: this.view.ox + 5 };
+    STEPS[STEP](this);
   }
   render(cx) {
+    if (STEP === "edges") throw new Error(`graphcheck edges=${this.edgesOff()}`);
     const t0 = Date.now();
     super.render(cx);
-    throw new Error(`graphcheck pan=${Date.now() - t0}`);
+    throw new Error(`graphcheck ${STEP}=${Date.now() - t0}`);
+  }
+  // edgesOff compares the segments in the path of every shown edge with the edges themselves
+  edgesOff() {
+    const sc = this.scene, xy = this.graph.xy, count = new Map();
+    const add = (a, b, n) => { const k = [a, b].sort().join(" "); count.set(k, (count.get(k) || 0) + n); };
+    for (const e of sc.shownEdges) add(String(xy[e.s]), String(xy[e.t]), 1);
+    let at;
+    for (const [c, x, y] of sc.all.commands) { if (c === "line_to") add(at, `${x},${y}`, -1); at = `${x},${y}`; }
+    return [...count.values()].reduce((n, v) => n + Math.abs(v), 0);
   }
 }

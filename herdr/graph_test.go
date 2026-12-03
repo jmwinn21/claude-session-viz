@@ -2,6 +2,7 @@
 package herdr
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,9 +11,31 @@ import (
 	"testing"
 )
 
-// Herdr interrupts a mod render that runs past 50 ms ("interrupted ... at paintPath"). A pan frame
-// re-renders the graph on every mouse move, so it must cost a fraction of that.
-func TestGraphPanFitsRenderBudget(t *testing.T) {
+// Herdr interrupts a mod render that runs past 50 ms ("interrupted ... at paintPath"). The graph
+// re-renders on every mouse move of a drag, wheel tick and Find keystroke, so each of those frames
+// must cost a fraction of that.
+func TestGraphPanFitsRenderBudget(t *testing.T)  { checkGraphFrame(t, "pan") }
+func TestGraphZoomFitsRenderBudget(t *testing.T) { checkGraphFrame(t, "zoom") }
+func TestGraphFindFitsRenderBudget(t *testing.T) { checkGraphFrame(t, "find") }
+
+// The edge path chains edges that share a node; it must still draw each shown edge exactly once.
+func TestGraphPathDrawsEveryEdgeOnce(t *testing.T) {
+	if off := graphCheck(t, "edges"); off != 0 {
+		t.Errorf("edge path misses or repeats %d edges", off)
+	}
+}
+
+func checkGraphFrame(t *testing.T, step string) {
+	ms := graphCheck(t, step)
+	t.Logf("%s frame %d ms", step, ms)
+	if ms > 20 {
+		t.Errorf("%s frame took %d ms; want at most 20 of Herdr's 50 ms render budget", step, ms)
+	}
+}
+
+// graphCheck runs testdata/graphcheck with one step through herdr-app check and returns the number
+// it reports.
+func graphCheck(t *testing.T, step string) int {
 	herdr, err := exec.LookPath("herdr-app")
 	if err != nil {
 		t.Skip("herdr-app not on PATH")
@@ -25,18 +48,18 @@ func TestGraphPanFitsRenderBudget(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if dst == "main.js" {
+			b = bytes.Replace(b, []byte(`const STEP = "pan";`), []byte(`const STEP = "`+step+`";`), 1)
+		}
 		if err := os.WriteFile(filepath.Join(dir, dst), b, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
 	out, _ := exec.Command(herdr, "check", dir).CombinedOutput()
-	m := regexp.MustCompile(`graphcheck pan=(\d+)`).FindSubmatch(out)
+	m := regexp.MustCompile(`graphcheck ` + step + `=(\d+)`).FindSubmatch(out)
 	if m == nil {
 		t.Fatalf("graph render did not finish:\n%s", out)
 	}
-	pan, _ := strconv.Atoi(string(m[1]))
-	t.Logf("pan frame %d ms", pan)
-	if pan > 20 {
-		t.Errorf("pan frame took %d ms; want at most 20 of Herdr's 50 ms render budget", pan)
-	}
+	n, _ := strconv.Atoi(string(m[1]))
+	return n
 }

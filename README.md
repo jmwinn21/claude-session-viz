@@ -332,9 +332,10 @@ how vaults are indexed.
   The Herdr mod runs a new csviz for each load, which makes opening a session take from a fraction
   of a second up to a few seconds on large vaults.
 - Herdr stops a mod view that takes over 50 ms to draw ("This view could not be re-rendered"). The
-  Herdr mod's graph keeps its filtered graph and edge lines between frames, so panning stays well
-  under that, but a zoom or filter change redraws everything and costs about half of it at 800
-  nodes and 3,600 edges. Much larger graphs can hit the limit: narrow the date range.
+  Herdr mod's graph keeps its filtered graph and edge lines between frames, so panning, zooming and
+  typing in Find stay at about a quarter of that at 800 nodes and 3,600 edges. Turning an edge type,
+  node type or Min links on or off rebuilds the lines and costs about half. Much larger graphs can
+  hit the limit: narrow the date range.
 
 ## License
 
