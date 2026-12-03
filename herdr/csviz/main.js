@@ -513,12 +513,12 @@ export default class Csviz extends View {
 
   // ---- Graph: positions come from csviz; scroll zooms, drag pans, click selects
 
-  graphView(t, cx) {
-    const g = this.graph, P = pal();
-    const z = Number(settings()?.zoom) || 1; // sizes and event positions are window px
-    const W = (this.csize?.width ?? this.size.width) / z, H = (this.csize?.height ?? this.size.height - 80) / z;
-    const k = (Math.min(W, H) / 1100) * this.view.s;
-    const px = (n) => W / 2 + this.view.ox + n.x * k, py = (n) => H / 2 + this.view.oy + n.y * k;
+  // graphScene filters the graph and caches the result until a filter changes: Herdr re-renders on
+  // every state change and drag frame, and interrupts a render that runs past 50 ms.
+  graphScene() {
+    const g = this.graph, q = this.find.value().trim().toLowerCase();
+    const key = JSON.stringify([[...this.kinds], [...this.types], this.minLinks, q, !!this.hideRest, this.selected, this.quiet]);
+    if (this.scene?.g === g && this.scene.key === key) return this.scene;
     const typed = (id) => this.types.has(g.byId[id]?.type);
     let shownEdges = g.edges.filter((e) => (this.kinds.has(e.kind) || e.kind === "topic" || e.kind === "project") && typed(e.s) && typed(e.t));
     // Topics without notes: topics only link to notes, so with notes hidden each session links
@@ -531,7 +531,6 @@ export default class Csviz extends View {
         for (const t of tops[e.t]) if (!seen.has(e.s + "\n" + t)) { seen.add(e.s + "\n" + t); shownEdges.push({ s: e.s, t, kind: "topic" }); }
       }
     }
-    const linked = new Set(shownEdges.flatMap((e) => [e.s, e.t]));
     // Min links: notes and topics need that many visible edges (one pass, like the desktop UI)
     const deg = {};
     for (const e of shownEdges) { deg[e.s] = (deg[e.s] || 0) + 1; deg[e.t] = (deg[e.t] || 0) + 1; }
@@ -539,7 +538,6 @@ export default class Csviz extends View {
     const kept = new Set(shown.map((n) => n.id));
     shownEdges = shownEdges.filter((e) => kept.has(e.s) && kept.has(e.t));
     // Find: matches and their neighbours stand out; "Hide the rest" drops everything else
-    const q = this.find.value().trim().toLowerCase();
     const hit = q ? new Set(shown.filter((n) => `${n.label} ${n.project || ""} ${n.vault || ""}`.toLowerCase().includes(q)).map((n) => n.id)) : null;
     const around = (ids) => new Set([...ids, ...shownEdges.filter((e) => ids.has(e.s) || ids.has(e.t)).flatMap((e) => [e.s, e.t])]);
     if (hit && this.hideRest) {
@@ -549,14 +547,32 @@ export default class Csviz extends View {
     const sel = this.selected && g.byId[this.selected];
     const near = sel ? around(new Set([sel.id])) : hit ? around(hit) : new Set();
     const lit = sel || hit;
-    const lines = (es) => {
-      if (!es.length) return null;
-      const b = PathBuilder.stroke(1);
-      for (const e of es) b.move_to(px(g.byId[e.s]), py(g.byId[e.s])).line_to(px(g.byId[e.t]), py(g.byId[e.t]));
-      return window.paint_path(b.build(), es === hot ? t.accent : t.border).absolute().top(0).left(0).size_full();
-    };
-    const hot = lit ? shownEdges.filter((e) => sel ? e.s === sel.id || e.t === sel.id : hit.has(e.s) || hit.has(e.t)) : [];
-    const cold = this.quiet ? [] : lit ? shownEdges.filter((e) => !hot.includes(e)) : shownEdges;
+    const isHot = (e) => sel ? e.s === sel.id || e.t === sel.id : hit.has(e.s) || hit.has(e.t);
+    const hot = lit ? shownEdges.filter(isHot) : [];
+    const cold = this.quiet ? [] : lit ? shownEdges.filter((e) => !isHot(e)) : shownEdges;
+    return (this.scene = { g, key, q, shown, hit, sel, near, lit, edges: [cold, hot], k: 0, paths: [] });
+  }
+
+  graphView(t, cx) {
+    const g = this.graph, P = pal();
+    const z = Number(settings()?.zoom) || 1; // sizes and event positions are window px
+    const W = (this.csize?.width ?? this.size.width) / z, H = (this.csize?.height ?? this.size.height - 80) / z;
+    const k = (Math.min(W, H) / 1100) * this.view.s;
+    const px = (n) => W / 2 + this.view.ox + n.x * k, py = (n) => H / 2 + this.view.oy + n.y * k;
+    const sc = this.graphScene(), { q, shown, hit, sel, near, lit } = sc;
+    // Edge paths are built around the graph's centre, so a pan only moves them; a zoom rebuilds them
+    if (sc.k !== k) {
+      sc.k = k;
+      sc.paths = sc.edges.map((es) => {
+        if (!es.length) return null;
+        const b = PathBuilder.stroke(1);
+        for (const e of es) b.move_to(g.byId[e.s].x * k, g.byId[e.s].y * k).line_to(g.byId[e.t].x * k, g.byId[e.t].y * k);
+        return b.build();
+      });
+    }
+    // ponytail: paint_path still makes one host call per path command every render, so a frame costs
+    // O(edges + nodes); a retained child view would make pans O(1) once its redraw is verified in Herdr.
+    const lines = sc.paths.map((p, i) => p && window.paint_path(p, i ? t.accent : t.border).absolute().left(W / 2 + this.view.ox).top(H / 2 + this.view.oy).size_full());
     const nodes = shown.map((n) => {
       const r = n.type === "session" ? 4 + Math.min(n.cost || 0, 50) / 5 : n.type === "project" ? 7 : 4;
       const dim = lit && !near.has(n.id);
@@ -592,7 +608,7 @@ export default class Csviz extends View {
         if (this.drag && !this.drag.moved && this.selected) { this.selected = null; cx.notify(); }
         this.drag = null;
       })
-      .children([lines(cold), lines(hot), ...nodes, ...labels].filter(Boolean));
+      .children([...lines, ...nodes, ...labels].filter(Boolean));
     const legend = h_flex().gap(14).px(12).py(6).text_size(12).text_color(t.muted).flex_none().children([
       ...TYPES.map(([k, l]) => h_flex().id(`type-${k}`).gap(5).px(6).py(2).rounded(5).items_center().cursor_pointer().hover((s) => s.bg(t.hover))
         .text_color(this.types.has(k) ? t.foreground : t.dim)
