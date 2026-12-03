@@ -92,6 +92,8 @@ Insights inside Tools; the Herdr mod all but Note):
   the context sent per turn and the cost so far, and a **Replay** slider that rewinds the timeline
   to any moment. **Resume:** copy the `claude --resume` command (desktop and browser),
   press `R` (TUI, returns to csviz when Claude exits) or "Resume in a new tab" (Herdr).
+  In the desktop, browser and Herdr views, hover any figure, heading, chart or control for what it
+  means and how it is worked out (cost, cache hits, context, touched vs topic-matched notes).
 - **Note:** click a note's name in a session, or double-click it in the graph, for every session
   that touched or matched it, with the time and cost of those sessions. "Open note" opens it in your viewer.
 - **Live:** sessions written to in the last 30 minutes, read straight from the transcripts every few

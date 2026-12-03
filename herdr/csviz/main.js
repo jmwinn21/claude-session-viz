@@ -27,6 +27,35 @@ const burn = (r) => { const h = (Date.now() - Date.parse(r.start.replace(" ", "T
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const hms = (t) => new Date(t).toTimeString().slice(0, 8);
 
+// SHELP: hover text for the Session view, what each figure means and how it is worked out.
+// The browser UI has the same list (internal/web/assets/app.js); change both.
+const SHELP = {
+  project: 'The folder Claude Code ran in',
+  start: 'When the first message of the session was written',
+  duration: 'Time from the first message to the last, idle time included',
+  cost: 'Estimated API price: tokens of every turn, subagents included, times the model\'s price per million tokens. Models with no known price count as $0',
+  tokens: 'Every token billed: input + output + cache writes + cache reads, subagents included',
+  cache: 'Cache reads ÷ all input (new input + cache reads + cache writes). Cache reads cost about a tenth of new input, so higher is cheaper',
+  resume: 'Command that reopens this session in Claude Code, from its folder',
+  context: 'Tokens sent to the model on each turn (input + cache reads + cache writes): how full the context window was. Main session only',
+  costLine: 'Running total of the main session\'s turns. Subagent turns are left out, so it can end below the cost above',
+  replay: 'Drag to rewind: the timeline and chart stop at that moment',
+  turns: 'A turn is one model reply. Counts and cost here are the main session\'s turns up to that moment',
+  tools: 'Show every tool call (Read, Bash, Edit…) between the prompts; failed ones are red',
+  pcost: 'Cost of every turn from this prompt to the next one, subagents included',
+  tdur: 'How long the tool call took, from the call to its result',
+  sub: 'A subagent the session started: its own prompts and tool calls. Click to open',
+  notes: 'Vault notes linked to this session, touched first',
+  read: 'Touched: a Read tool call in this session opened this note',
+  edited: 'Touched: this session edited this note',
+  written: 'Touched: this session wrote this note',
+  mentioned: 'Touched: a tool call (search, Bash…) named this note’s path without reading or changing it',
+  related: 'Topic match: the note’s title, an alias or its tags appear in the session title or first 20 prompts. Title or alias scores 3, each tag 1; 3 or more links it. A guess, not proof',
+  topics: 'Tags (#) and folders (/) of the linked notes',
+  relatedSessions: 'Other sessions linked to the same notes, most shared notes first',
+};
+const tipped = (id, key, text) => div().id(id).tooltip(SHELP[key]).child(text);
+
 // Settings from config.toml (theme, palette), shared with the desktop app and browser view.
 let prefs = {};
 const isDark = () => prefs.theme === "dark" || (prefs.theme !== "light" && !!settings()?.dark);
@@ -296,25 +325,26 @@ export default class Csviz extends View {
     if (d.error) return empty(t, d.error);
     const sm = d.summary, s = d.session;
     const side = v_flex().w(280).flex_none().gap(6).children([
-      btn("resume", "Resume in a new tab", true, () => run("tab.new", { name: sm.title.slice(0, 30), folder: s.Project, argv: ["claude", "--resume", s.ID] })),
-      on("view.explore") && on("explore.compare") ? btn("cmp-add", this.cmp.includes(sm.id) ? "In compare" : `Compare (${this.cmp.length}/2)`, this.cmp.includes(sm.id), (_e, cx) => this.addCompare(sm.id, cx)) : null,
-      head3("Vault notes"),
+      btn("resume", "Resume in a new tab", true, () => run("tab.new", { name: sm.title.slice(0, 30), folder: s.Project, argv: ["claude", "--resume", s.ID] })).tooltip("Open a Herdr tab in the session's folder running claude --resume, to carry on where it stopped"),
+      on("view.explore") && on("explore.compare") ? btn("cmp-add", this.cmp.includes(sm.id) ? "In compare" : `Compare (${this.cmp.length}/2)`, this.cmp.includes(sm.id), (_e, cx) => this.addCompare(sm.id, cx)).tooltip("Pick two sessions to see side by side on the Explore tab") : null,
+      head3("Vault notes", SHELP.notes),
       ...(d.notes.length ? d.notes.map((n, i) => v_flex().id(`note-${i}`).cursor_pointer().on_click((_e, cx) => this.openNote(n.id, cx)).children([
-        h_flex().gap(6).children([div().text_color(t.accent).child(n.title), div().text_size(11).text_color(t.dim).child(n.kind === "touched" ? "touched" : "topic match")]),
+        h_flex().gap(6).children([div().text_color(t.accent).child(n.title), div().id(`kind-${i}`).tooltip(SHELP[n.kind] + (n.kind === "related" ? `. Score: ${n.score}` : "")).text_size(11).text_color(t.dim).child(n.kind === "related" ? "topic match" : n.kind)]),
         div().text_size(11).text_color(t.dim).truncate().child(`${n.vault}/${n.rel}`),
       ])) : [div().text_color(t.dim).child("No vault notes linked")]),
-      ...(on("session.related") ? [head3("Topics"),
+      ...(on("session.related") ? [head3("Topics", SHELP.topics),
       div().text_color(t.muted).child((d.topics || []).join("  ") || "None"),
-      head3("Related sessions")] : []),
+      head3("Related sessions", SHELP.relatedSessions)] : []),
       ...(!on("session.related") ? [] : d.related.length ? d.related.map((r) => div().id(`rel-${r.id}`).cursor_pointer().text_color(t.accent).on_click((_e, cx) => this.openSession(r.id, cx)).child(`${r.title}  `).child(div().text_color(t.dim).text_size(11).child(r.start))) : [div().text_color(t.dim).child("None share a note")]),
     ].filter(Boolean));
     return v_flex().id("session").size_full().overflow_y_scrollbar().p(20).gap(6).children([
       div().text_size(20).font_semibold().child(sm.title),
-      div().text_color(t.muted).child(`${base(sm.project)}   ${sm.start}   ${dur(sm.durationSec)}   ${usd(sm.cost)}   ${tok(sm.tokens)} tokens   ${Math.round(sm.cacheHit * 100)}% cache hits`),
+      h_flex().gap(20).flex_wrap().text_color(t.muted).children([tipped("m-project", "project", base(sm.project)), tipped("m-start", "start", sm.start), tipped("m-dur", "duration", dur(sm.durationSec)),
+        tipped("m-cost", "cost", usd(sm.cost)), tipped("m-tok", "tokens", `${tok(sm.tokens)} tokens`), tipped("m-cache", "cache", `${Math.round(sm.cacheHit * 100)}% cache hits`)]),
       on("session.context") ? contextChart(t, s.Turns || [], d.turnCost || [], on("session.replay") ? this.tl.replay : 1) : null,
       on("session.replay") ? this.replayBar(t, d) : null,
       h_flex().gap(28).items_start().pt(10).children([v_flex().flex_1().min_w(0).children([
-        div().id("showtools").cursor_pointer().pb(6).text_color(t.accent).on_click((_e, cx) => this.tl.showTools(cx)).child(`${this.tl.tools ? "Hide" : "Show"} tool calls (${(s.Tools || []).length})`),
+        div().id("showtools").cursor_pointer().pb(6).text_color(t.accent).tooltip(SHELP.tools).on_click((_e, cx) => this.tl.showTools(cx)).child(`${this.tl.tools ? "Hide" : "Show"} tool calls (${(s.Tools || []).length})`),
         ...timeline(t, s, this.tl, this.tl.limit, on("session.cost") ? d.promptCost : null, this.replayCut(d))]), side]),
     ].filter(Boolean));
   }
@@ -404,8 +434,8 @@ export default class Csviz extends View {
     turns.forEach((x, i) => { if (Date.parse(x.Time) <= T) { n++; cost += d.turnCost?.[i] || 0; } });
     const at = (x, cx) => { this.tl.replay = Math.min(1, Math.max(0, x)); cx.notify(); };
     return h_flex().gap(10).items_center().pt(6).children([
-      div().text_color(t.muted).child("Replay"),
-      div().id("replay").relative().flex_1().h(14).rounded(7).bg(t.raised).cursor_pointer()
+      div().id("replay-l").tooltip(SHELP.replay).text_color(t.muted).child("Replay"),
+      div().id("replay").tooltip(SHELP.replay).relative().flex_1().h(14).rounded(7).bg(t.raised).cursor_pointer()
         .on_size_change((size) => { this.rsize = size; })
         .on_mouse_down("left", (e, cx) => {
           const w = this.rsize?.width || 1, x = (e.local_position?.x ?? 0) / w;
@@ -418,7 +448,7 @@ export default class Csviz extends View {
         })
         .on_window_mouse_up("left", () => { this.scrub = null; })
         .child(div().absolute().top(0).left(0).h_full().rounded(7).bg(t.accent).w(`${f * 100}%`)),
-      div().w(220).flex_none().text_color(t.dim).child(f < 1 ? `${hms(new Date(T).toISOString())}: ${plural(n, "turn")}, ${usd(cost)} so far` : "Whole session"),
+      div().id("replay-at").tooltip(SHELP.turns).w(220).flex_none().text_color(t.dim).child(f < 1 ? `${hms(new Date(T).toISOString())}: ${plural(n, "turn")}, ${usd(cost)} so far` : "Whole session"),
       f < 1 ? btn("replay-end", "Whole session", false, (_e, cx) => at(1, cx)) : null,
     ].filter(Boolean));
   }
@@ -661,7 +691,7 @@ function field(t, state) {
 }
 
 const empty = (t, text) => div().p(24).text_color(t.dim).child(text);
-const head3 = (text) => div().pt(14).pb(2).font_semibold().child(text);
+const head3 = (text, tip) => tip ? div().id(`h3-${text}`).tooltip(tip).pt(14).pb(2).font_semibold().child(text) : div().pt(14).pb(2).font_semibold().child(text);
 const figure = (t, label, value) => v_flex().children([div().text_size(12).text_color(t.dim).child(label), div().text_size(30).child(value)]);
 
 function bars(t, data, fmt) {
@@ -697,8 +727,8 @@ function contextChart(t, turns, tc, frac) {
   const layers = [layer(area, P.ramp[0]), layer(line, P.note)];
   if (frac < 1) layers.push(layer(PathBuilder.stroke(1).move_to(`${frac * 100}%`, "0%").line_to(`${frac * 100}%`, "100%"), t.foreground));
   return v_flex().gap(4).pt(10).children([
-    div().relative().w_full().h(110).rounded(6).bg(t.raised).overflow_hidden().children(layers),
-    h_flex().gap(16).text_size(11).text_color(t.dim).children([div().child(`Shaded: context sent per turn, peak ${tok(mx)} tokens`), div().child(`Line: cost so far, ${usd(run)}`)]),
+    div().id("ctx").tooltip(`${SHELP.context}. ${SHELP.costLine}`).relative().w_full().h(110).rounded(6).bg(t.raised).overflow_hidden().children(layers),
+    h_flex().gap(16).text_size(11).text_color(t.dim).children([tipped("ctx-area", "context", `Shaded: context sent per turn, peak ${tok(mx)} tokens`), tipped("ctx-line", "costLine", `Line: cost so far, ${usd(run)}`)]),
   ]);
 }
 
@@ -782,18 +812,18 @@ function timeline(t, s, ui, limit = ui.limit, pc = null, cut = Infinity) {
     ...(s.Prompts || []).map((p, i) => ({ t: p.Time, el: () => h_flex().gap(10).items_start().py(4).children([
       div().w(60).flex_none().text_size(11).text_color(t.dim).pt(6).child(hms(p.Time)),
       div().flex_1().min_w(0).px(10).py(6).rounded(6).bg(t.raised).border_l(3).border_color(pal().session).child(p.Text),
-      pc ? div().w(56).flex_none().pt(6).text_right().text_size(11).text_color(t.dim).child(usd(pc[i] || 0)) : null,
+      pc ? div().id(`pc-${s.ID}-${i}`).tooltip(SHELP.pcost).w(56).flex_none().pt(6).text_right().text_size(11).text_color(t.dim).child(usd(pc[i] || 0)) : null,
     ].filter(Boolean)) })),
-    ...(ui.tools ? s.Tools || [] : []).map((c) => ({ t: c.Start, el: () => h_flex().gap(10).items_start().children([
+    ...(ui.tools ? s.Tools || [] : []).map((c, i) => ({ t: c.Start, el: () => h_flex().gap(10).items_start().children([
       div().w(60).flex_none().text_size(11).text_color(t.dim).child(hms(c.Start)),
       h_flex().flex_1().min_w(0).gap(6).children([
         div().flex_none().font_semibold().text_color(c.IsError ? t.blocked : t.foreground).child(c.Name),
-        div().flex_none().text_size(11).text_color(c.IsError ? t.blocked : t.dim).child((c.Duration / 1e9).toFixed(1) + "s" + (c.IsError ? ", failed" : "")),
+        div().id(`td-${s.ID}-${i}`).tooltip(SHELP.tdur).flex_none().text_size(11).text_color(c.IsError ? t.blocked : t.dim).child((c.Duration / 1e9).toFixed(1) + "s" + (c.IsError ? ", failed" : "")),
         div().flex_1().min_w(0).truncate().text_size(12).text_color(c.Error ? t.blocked : t.muted).child(c.Error || c.Summary || ""),
       ]),
     ]) })),
     ...(s.Subagents || []).map((sub) => ({ t: sub.Start, el: () => v_flex().ml(70).pl(10).my(4).border_l(2).border_color(t.border).children([
-      div().id(`sub-${sub.ID}`).cursor_pointer().text_color(t.muted).py(2).on_click((_e, cx) => ui.toggle(sub.ID, cx))
+      div().id(`sub-${sub.ID}`).tooltip(SHELP.sub).cursor_pointer().text_color(t.muted).py(2).on_click((_e, cx) => ui.toggle(sub.ID, cx))
         .child(`${ui.open.has(sub.ID) ? "▾" : "▸"} Subagent: ${sub.Title || sub.ID} (${plural((sub.Tools || []).length, "tool call")})`),
       ...(ui.open.has(sub.ID) ? timeline(t, sub, ui, 100) : []),
     ]) })),

@@ -94,6 +94,8 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
 tr[data-id], tr[data-skill] { cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { tr[data-id]:hover td, tr[data-skill]:hover td { background: var(--wash); } }
 .tag { font-size: 12px; padding: 1px 8px; border-radius: 99px; background: var(--wash); color: var(--dim); white-space: nowrap; }
+#session [title] { cursor: help; }
+#session button[title], #session summary[title] { cursor: pointer; }
 .tag.related { background: none; box-shadow: inset 0 0 0 1px var(--rule); }
 
 /* heatmap: the hero */
@@ -214,6 +216,7 @@ figure.ctx svg { width: 100%; height: 140px; display: block; background: var(--c
 .sw.line { background: var(--note); }
 .ctx .mark { stroke: var(--ink); stroke-width: 1; vector-effect: non-scaling-stroke; }
 figure.ctx figcaption { font-size: 13px; color: var(--dim); margin-top: 4px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+figure.ctx figcaption > span { display: inline-flex; gap: 6px; align-items: center; }
 .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-left: 10px; }
 .replay input { width: min(480px, 60vw); vertical-align: middle; }
 

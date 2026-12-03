@@ -151,14 +151,43 @@ $('#q').oninput = $('#proj').onchange = () => { rowLimit = 200; drawSessions(); 
 const shortModel = m => (m || '').replace(/^claude-/, '');
 const skillTags = (sk = []) => (sk || []).slice(0, 3).map(k => ` <span class="tag">/${esc(k)}</span>`).join('') + ((sk || []).length > 3 ? ` <span class="tag">+${sk.length - 3}</span>` : '');
 
+// SHELP: hover text for the Session view, what each figure means and how it is worked out.
+// The Herdr mod has the same list (herdr/csviz/main.js); change both.
+const SHELP = {
+  project: 'The folder Claude Code ran in',
+  start: 'When the first message of the session was written',
+  duration: 'Time from the first message to the last, idle time included',
+  cost: 'Estimated API price: tokens of every turn, subagents included, times the model\'s price per million tokens. Models with no known price count as $0',
+  tokens: 'Every token billed: input + output + cache writes + cache reads, subagents included',
+  cache: 'Cache reads ÷ all input (new input + cache reads + cache writes). Cache reads cost about a tenth of new input, so higher is cheaper',
+  resume: 'Command that reopens this session in Claude Code, from its folder',
+  context: 'Tokens sent to the model on each turn (input + cache reads + cache writes): how full the context window was. Main session only',
+  costLine: 'Running total of the main session\'s turns. Subagent turns are left out, so it can end below the cost above',
+  replay: 'Drag to rewind: the timeline and chart stop at that moment',
+  turns: 'A turn is one model reply. Counts and cost here are the main session\'s turns up to that moment',
+  tools: 'Show every tool call (Read, Bash, Edit…) between the prompts; failed ones are red',
+  pcost: 'Cost of every turn from this prompt to the next one, subagents included',
+  tdur: 'How long the tool call took, from the call to its result',
+  sub: 'A subagent the session started: its own prompts and tool calls. Click to open',
+  notes: 'Vault notes linked to this session, touched first',
+  read: 'Touched: a Read tool call in this session opened this note',
+  edited: 'Touched: this session edited this note',
+  written: 'Touched: this session wrote this note',
+  mentioned: 'Touched: a tool call (search, Bash…) named this note’s path without reading or changing it',
+  related: 'Topic match: the note’s title, an alias or its tags appear in the session title or first 20 prompts. Title or alias scores 3, each tag 1; 3 or more links it. A guess, not proof',
+  topics: 'Tags (#) and folders (/) of the linked notes',
+  relatedSessions: 'Other sessions linked to the same notes, most shared notes first',
+};
+const tip = (text, key) => `<span title="${esc(SHELP[key])}">${text}</span>`;
+
 // timeline: prompts, tool calls and subagents in time order; pc is each prompt's cost (top level only).
 // Every event carries data-t (ms) so the replay slider can hide what came later.
 function timeline(s, pc) {
   const at = t => `data-t="${Date.parse(t) || 0}"`;
   const items = [
-    ...(s.Prompts || []).map((p, i) => ({ t: p.Time, html: `<div class="ev prompt" ${at(p.Time)}><time>${hms(p.Time)}</time><p>${esc(p.Text)}${pc && on('session.cost') ? ` <small class="pcost">${usd(pc[i] || 0)}</small>` : ''}</p></div>` })),
-    ...(s.Tools || []).map(c => ({ t: c.Start, html: `<div class="ev tool${c.IsError ? ' error' : ''}" ${at(c.Start)}><time>${hms(c.Start)}</time><div><b>${esc(c.Name)}</b> <small class="dim">${(c.Duration / 1e9).toFixed(1)}s${c.IsError ? ', failed' : ''}</small> <code>${esc(c.Summary)}</code>${c.Error ? `<br><small class="err">${esc(c.Error)}</small>` : ''}</div></div>` })),
-    ...(s.Subagents || []).map(sub => ({ t: sub.Start, html: `<details class="sub" ${at(sub.Start)}><summary>Subagent: ${esc(sub.Title || sub.ID)} (${(sub.Tools || []).length} tool calls)</summary>${timeline(sub)}</details>` })),
+    ...(s.Prompts || []).map((p, i) => ({ t: p.Time, html: `<div class="ev prompt" ${at(p.Time)}><time>${hms(p.Time)}</time><p>${esc(p.Text)}${pc && on('session.cost') ? ` <small class="pcost" title="${SHELP.pcost}">${usd(pc[i] || 0)}</small>` : ''}</p></div>` })),
+    ...(s.Tools || []).map(c => ({ t: c.Start, html: `<div class="ev tool${c.IsError ? ' error' : ''}" ${at(c.Start)}><time>${hms(c.Start)}</time><div><b>${esc(c.Name)}</b> <small class="dim" title="${SHELP.tdur}">${(c.Duration / 1e9).toFixed(1)}s${c.IsError ? ', failed' : ''}</small> <code>${esc(c.Summary)}</code>${c.Error ? `<br><small class="err">${esc(c.Error)}</small>` : ''}</div></div>` })),
+    ...(s.Subagents || []).map(sub => ({ t: sub.Start, html: `<details class="sub" ${at(sub.Start)}><summary title="${esc(SHELP.sub)}">Subagent: ${esc(sub.Title || sub.ID)} (${(sub.Tools || []).length} tool calls)</summary>${timeline(sub)}</details>` })),
   ];
   return '<div class="tl">' + items.sort((a, b) => Date.parse(a.t) - Date.parse(b.t)).map(i => i.html).join('') + '</div>';
 }
@@ -175,8 +204,8 @@ function contextChart(turns, tc) {
   const area = `M${x(ts[0])},${H - P} ` + ts.map((t, i) => `L${x(t)},${y(ctx[i], mx)}`).join(' ') + ` L${x(ts.at(-1))},${H - P}Z`;
   const line = ts.map((t, i) => `${i ? 'L' : 'M'}${x(t)},${y(cum[i], mc)}`).join(' ');
   return `<figure class="ctx"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Context size per turn, up to ${tok(mx)} tokens, and cost so far, ${usd(run)}">
-    <path d="${area}" class="area"/><path d="${line}" class="line"/><line id="rmark" class="mark" x1="-10" x2="-10" y1="0" y2="${H}"/></svg>
-    <figcaption><i class="sw area"></i>Context sent per turn, peak ${tok(mx)} tokens <i class="sw line"></i>Cost so far, ${usd(run)} <span id="rinfo" class="dim"></span></figcaption></figure>`;
+    <path d="${area}" class="area"><title>${esc(SHELP.context)}</title></path><path d="${line}" class="line"><title>${esc(SHELP.costLine)}</title></path><line id="rmark" class="mark" x1="-10" x2="-10" y1="0" y2="${H}"/></svg>
+    <figcaption>${tip(`<i class="sw area"></i>Context sent per turn, peak ${tok(mx)} tokens`, 'context')} ${tip(`<i class="sw line"></i>Cost so far, ${usd(run)}`, 'costLine')} <span id="rinfo" class="dim"></span></figcaption></figure>`;
 }
 
 // replay hides events after the slider's time and moves the chart's marker there
@@ -194,16 +223,16 @@ function replay(d, v) {
 async function openSession(id) {
   const d = await api('/api/session?id=' + encodeURIComponent(id));
   const sm = d.summary;
-  const notes = d.notes.map(n => `<li><a href="#" data-note="${esc(n.id)}">${esc(n.title)}</a> <span class="tag ${esc(n.kind)}">${esc(n.kind)}</span> <button class="btn link" data-file="${esc(n.id)}">Open</button><br><small class="dim">${esc(n.vault)}/${esc(n.rel)}</small></li>`).join('') || '<li class="dim">No vault notes linked</li>';
+  const notes = d.notes.map(n => `<li><a href="#" data-note="${esc(n.id)}">${esc(n.title)}</a> <span class="tag ${esc(n.kind)}" title="${esc((SHELP[n.kind] || '') + (n.kind === 'related' ? `. Score: ${n.score}` : ''))}">${n.kind === 'related' ? 'topic match' : esc(n.kind)}</span> <button class="btn link" data-file="${esc(n.id)}">Open</button><br><small class="dim">${esc(n.vault)}/${esc(n.rel)}</small></li>`).join('') || '<li class="dim">No vault notes linked</li>';
   const related = d.related.map(r => `<li><a href="#" data-sid="${esc(r.id)}">${esc(r.title)}</a> <small class="dim">${esc(r.start)}</small></li>`).join('') || '<li class="dim">None share a note</li>';
   const topics = (d.topics || []).map(t => `<span class="tag">${esc(t)}</span>`).join(' ') || '<span class="dim">None</span>';
   $('#session').innerHTML = `<h2>${esc(sm.title)}${sm.archived ? ' <span class="tag">archived</span>' : ''}</h2>
-    <p class="meta">${spans([esc(sm.project), esc(sm.start), dur(sm.durationSec), usd(sm.cost), `${tok(sm.tokens)} tokens`, `${(sm.cacheHit * 100).toFixed(0)}% cache hits`])}</p>
-    <p class="resume"><code id="rcmd">${esc(d.resume)}</code><button class="btn" id="rcopy">Copy resume command</button></p>
+    <p class="meta">${[tip(esc(sm.project), 'project'), tip(esc(sm.start), 'start'), tip(dur(sm.durationSec), 'duration'), tip(usd(sm.cost), 'cost'), tip(`${tok(sm.tokens)} tokens`, 'tokens'), tip(`${(sm.cacheHit * 100).toFixed(0)}% cache hits`, 'cache')].join('')}</p>
+    <p class="resume"><code id="rcmd" title="${esc(SHELP.resume)}">${esc(d.resume)}</code><button class="btn" id="rcopy" title="Copy it to the clipboard, then paste it in a terminal">Copy resume command</button></p>
     ${on('session.context') ? contextChart(d.session.Turns || [], d.turnCost || []) : ''}
-    ${on('session.replay') ? `<p class="replay"><label>Replay <input type="range" id="rslider" min="0" max="1000" value="1000" aria-label="Replay the session up to a point in time"></label> <span id="rlabel" class="dim">Whole session</span></p>` : ''}
-    <div class="cols"><div><label><input type="checkbox" id="showtools"> Show tool calls (${(d.session.Tools || []).length})</label>${timeline(d.session, d.promptCost)}</div>
-    <aside><h3>Vault notes</h3><ul>${notes}</ul>${on('session.related') ? `<h3>Topics</h3><p>${topics}</p><h3>Related sessions</h3><ul>${related}</ul>` : ''}</aside></div>`;
+    ${on('session.replay') ? `<p class="replay"><label title="${esc(SHELP.replay)}">Replay <input type="range" id="rslider" min="0" max="1000" value="1000" aria-label="Replay the session up to a point in time"></label> <span id="rlabel" class="dim" title="${esc(SHELP.turns)}">Whole session</span></p>` : ''}
+    <div class="cols"><div><label title="${esc(SHELP.tools)}"><input type="checkbox" id="showtools"> Show tool calls (${(d.session.Tools || []).length})</label>${timeline(d.session, d.promptCost)}</div>
+    <aside><h3 title="${esc(SHELP.notes)}">Vault notes</h3><ul>${notes}</ul>${on('session.related') ? `<h3 title="${esc(SHELP.topics)}">Topics</h3><p>${topics}</p><h3 title="${esc(SHELP.relatedSessions)}">Related sessions</h3><ul>${related}</ul>` : ''}</aside></div>`;
   if ($('#rslider')) $('#rslider').oninput = e => replay(d, +e.target.value);
   $('#rcopy').onclick = () => copy(d.resume, $('#rcopy'));
   $('#showtools').onchange = e => $('#session').classList.toggle('tools', e.target.checked);
