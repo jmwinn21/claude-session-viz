@@ -387,6 +387,17 @@ function visible() {
       : !(v && d.type === 'note' && d.vault !== v)).map(d => d.id));
   // topic and project edges follow their node type's toggle in the legend
   let edges = els.filter(e => e.data.source && (kinds.has(e.data.kind) || e.data.kind === 'topic' || e.data.kind === 'project') && ok.has(e.data.source) && ok.has(e.data.target));
+  // Topics without notes: topics only link to notes, so with notes hidden each session links
+  // straight to the topics of its notes (the note's link kind and vault filters still apply)
+  if (!types.has('note') && types.has('topic')) {
+    const tops = {}, vault = {};
+    for (const { data: d } of els) { if (d.kind === 'topic') (tops[d.source] ||= []).push(d.target); else if (d.type === 'note') vault[d.id] = d.vault; }
+    const seen = new Set();
+    for (const { data: d } of els) {
+      if (!kinds.has(d.kind) || !ok.has(d.source) || !tops[d.target] || (v && vault[d.target] !== v)) continue;
+      for (const t of tops[d.target]) if (ok.has(t) && !seen.has(d.source + '\n' + t)) { seen.add(d.source + '\n' + t); edges.push({ data: { source: d.source, target: t, kind: 'topic' } }); }
+    }
+  }
   // Min links: notes and topics need that many visible edges. ponytail: one pass, a note can drop below it once its topics go
   const deg = {}, min = +$('#gmin').value;
   for (const { data: e } of edges) { deg[e.source] = (deg[e.source] || 0) + 1; deg[e.target] = (deg[e.target] || 0) + 1; }

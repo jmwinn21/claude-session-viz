@@ -175,7 +175,8 @@ clears.
 
 - **Show or hide node types** (sessions, notes, topics, projects) with the checkboxes in the legend,
   and edge types (touched, topic match, wikilinks) in the filter bar. The Herdr mod's legend works
-  the same way: click a type to hide it.
+  the same way: click a type to hide it. Hide notes and keep topics, and each session links
+  straight to the topics of its notes, so you see sessions by tag and folder.
 - **Find:** type in "Find in graph" to highlight matching nodes and their neighbours; Enter moves
   the view to the first match; "Hide the rest" shows only them. The Herdr mod has the same box.
 - **Graph** (Sigma, WebGL): scroll to zoom, drag to pan, hover for a node's name. Click a node to

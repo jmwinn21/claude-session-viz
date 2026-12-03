@@ -521,6 +521,16 @@ export default class Csviz extends View {
     const px = (n) => W / 2 + this.view.ox + n.x * k, py = (n) => H / 2 + this.view.oy + n.y * k;
     const typed = (id) => this.types.has(g.byId[id]?.type);
     let shownEdges = g.edges.filter((e) => (this.kinds.has(e.kind) || e.kind === "topic" || e.kind === "project") && typed(e.s) && typed(e.t));
+    // Topics without notes: topics only link to notes, so with notes hidden each session links
+    // straight to the topics of its notes (the note's link kind still applies), as in the desktop UI
+    if (!this.types.has("note") && this.types.has("topic")) {
+      const tops = {}, seen = new Set();
+      for (const e of g.edges) if (e.kind === "topic") (tops[e.s] ||= []).push(e.t);
+      for (const e of g.edges) {
+        if (!this.kinds.has(e.kind) || !typed(e.s) || !tops[e.t]) continue;
+        for (const t of tops[e.t]) if (!seen.has(e.s + "\n" + t)) { seen.add(e.s + "\n" + t); shownEdges.push({ s: e.s, t, kind: "topic" }); }
+      }
+    }
     const linked = new Set(shownEdges.flatMap((e) => [e.s, e.t]));
     // Min links: notes and topics need that many visible edges (one pass, like the desktop UI)
     const deg = {};
