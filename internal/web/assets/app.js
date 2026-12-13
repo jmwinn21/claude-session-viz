@@ -142,14 +142,14 @@ function drawSessions() {
     }), 200);
   }
   const inPrompts = on('sessions.search') && q.length >= 3 && hitsFor === q ? hits : {};
-  const rows = sessions.filter(s => (!p || s.project === p) && (!q || inPrompts[s.id] || `${s.title} ${s.project} ${s.start} ${s.model} ${s.harness} ${HARNESS[s.harness] || ''} ${(s.skills || []).join(' ')} ${s.task} ${(s.tasks || []).map(k => 'task:' + k).join(' ')}`.toLowerCase().includes(q)));
+  const rows = sessions.filter(s => (!p || s.project === p) && (!q || inPrompts[s.id] || `${s.title} ${s.project} ${s.start} ${s.model} ${s.harness} ${HARNESS[s.harness] || ''} ${s.machine || ''} ${(s.skills || []).join(' ')} ${s.task} ${(s.tasks || []).map(k => 'task:' + k).join(' ')}`.toLowerCase().includes(q)));
   if (!rows.length) { $('#sessions').innerHTML = '<tr><td class="dim">No sessions match. Clear the filter to see all.</td></tr>'; return; }
   const mcol = on('sessions.model'), tcol = on('sessions.task');
   // mline: the mobile card's meta line (CSS hides it on the desktop table)
-  const mline = s => [base(s.project), tcol && s.task ? s.task : '', mcol ? shortModel(s.model) : '', dur(s.durationSec),
+  const mline = s => [s.machine ? `@${s.machine}` : '', base(s.project), tcol && s.task ? s.task : '', mcol ? shortModel(s.model) : '', dur(s.durationSec),
     `${s.tools} tool${s.tools === 1 ? '' : 's'}${s.errors ? `, ${s.errors} failed` : ''}`, s.notes ? `${s.notes} notes` : ''].filter(Boolean).join(' · ');
   $('#sessions').innerHTML = `<thead><tr><th>Start</th><th>Project</th><th>Title</th>${tcol ? `<th title="${esc(SHELP.task)}">Task</th>` : ''}${mcol ? '<th>Model</th>' : ''}<th class="num">Duration</th><th class="num">Cost</th><th class="num">Tools</th><th class="num">Notes</th></tr></thead><tbody>` +
-    rows.slice(0, rowLimit).map(s => `<tr data-id="${esc(s.id)}"><td class="c-start">${esc(s.start)}</td><td class="mi">${esc(base(s.project))}</td><td class="c-title">${esc(s.title)}${s.archived ? ' <span class="tag">archived</span>' : ''}${harnessTag(s.harness)}${mcol ? skillTags(s.skills) : ''}<small class="mline">${esc(mline(s))}</small>${(inPrompts[s.id] || []).map(t => `<small class="snip">${esc(t)}</small>`).join('')}</td>${tcol ? `<td class="mi">${esc(s.task)}</td>` : ''}${mcol ? `<td class="mi">${esc(shortModel(s.model))}</td>` : ''}` +
+    rows.slice(0, rowLimit).map(s => `<tr data-id="${esc(s.id)}"><td class="c-start">${esc(s.start)}</td><td class="mi">${esc(base(s.project))}</td><td class="c-title">${esc(s.title)}${s.archived ? ' <span class="tag">archived</span>' : ''}${harnessTag(s.harness)}${machineTag(s.machine)}${mcol ? skillTags(s.skills) : ''}<small class="mline">${esc(mline(s))}</small>${(inPrompts[s.id] || []).map(t => `<small class="snip">${esc(t)}</small>`).join('')}</td>${tcol ? `<td class="mi">${esc(s.task)}</td>` : ''}${mcol ? `<td class="mi">${esc(shortModel(s.model))}</td>` : ''}` +
       `<td class="num mi">${dur(s.durationSec)}</td><td class="num c-cost">${usd(s.cost)}</td><td class="num mi">${s.tools}${s.errors ? ` <span class="err">${s.errors} failed</span>` : ''}</td><td class="num mi">${s.notes || ''}</td></tr>`).join('') +
     (rows.length > rowLimit ? `<tr><td colspan="9"><button class="btn link" id="more">Show the next ${Math.min(500, rows.length - rowLimit)} of ${rows.length - rowLimit} more sessions</button></td></tr>` : '') + '</tbody>';
   if ($('#more')) $('#more').onclick = e => { e.stopPropagation(); rowLimit += 500; drawSessions(); };
@@ -162,11 +162,14 @@ const skillTags = (sk = []) => (sk || []).slice(0, 3).map(k => ` <span class="ta
 // harnesses: Claude Code sessions carry no tag (they are the bulk); the others stand out
 const HARNESS = { claude: 'Claude Code', opencode: 'OpenCode', pi: 'pi' };
 const harnessTag = h => !h || h === 'claude' ? '' : ` <span class="tag harness" title="${esc(SHELP.harness)}">${esc(HARNESS[h] || h)}</span>`;
+// machine tag: sessions from a peer csviz server; empty machine is this machine
+const machineTag = m => !m ? '' : ` <span class="tag machine" title="${esc(SHELP.machine)}">${esc(m)}</span>`;
 
 // SHELP: hover text for the Session view, what each figure means and how it is worked out.
 // The Herdr mod has the same list (herdr/csviz/main.js); change both.
 const SHELP = {
   harness: 'The coding harness the session ran in: Claude Code, OpenCode or pi. Filter the list with its name, e.g. opencode',
+  machine: 'The machine the session ran on. This server\'s own sessions have no tag; peer servers (config.toml peers) show their short host name, e.g. homelab',
   project: 'The folder the harness ran in',
   start: 'When the first message of the session was written',
   duration: 'Time from the first message to the last, idle time included',
@@ -241,7 +244,7 @@ async function openSession(id) {
   const related = d.related.map(r => `<li><a href="#" data-sid="${esc(r.id)}">${esc(r.title)}</a> <small class="dim">${esc(r.start)}</small></li>`).join('') || '<li class="dim">None share a note</li>';
   const topics = (d.topics || []).map(t => `<span class="tag">${esc(t)}</span>`).join(' ') || '<span class="dim">None</span>';
   $('#session').innerHTML = `<h2>${esc(sm.title)}${sm.archived ? ' <span class="tag">archived</span>' : ''}</h2>
-    <p class="meta">${[tip(esc(HARNESS[sm.harness] || sm.harness || 'Claude Code'), 'harness'), tip(esc(sm.project), 'project'), tip(esc(sm.start), 'start'), tip(dur(sm.durationSec), 'duration'), tip(usd(sm.cost), 'cost'), tip(`${tok(sm.tokens)} tokens`, 'tokens'), tip(`${(sm.cacheHit * 100).toFixed(0)}% cache hits`, 'cache')].join('')}</p>
+    <p class="meta">${[tip(esc(HARNESS[sm.harness] || sm.harness || 'Claude Code'), 'harness'), sm.machine ? tip('@' + esc(sm.machine), 'machine') : '', tip(esc(sm.project), 'project'), tip(esc(sm.start), 'start'), tip(dur(sm.durationSec), 'duration'), tip(usd(sm.cost), 'cost'), tip(`${tok(sm.tokens)} tokens`, 'tokens'), tip(`${(sm.cacheHit * 100).toFixed(0)}% cache hits`, 'cache')].filter(Boolean).join('')}</p>
     <p class="resume"><code id="rcmd" title="${esc(SHELP.resume)}">${esc(d.resume)}</code><button class="btn" id="rcopy" title="Copy it to the clipboard, then paste it in a terminal">Copy resume command</button></p>
     ${on('session.context') ? contextChart(d.session.Turns || [], d.turnCost || []) : ''}
     ${on('session.replay') ? `<p class="replay"><label title="${esc(SHELP.replay)}">Replay <input type="range" id="rslider" min="0" max="1000" value="1000" aria-label="Replay the session up to a point in time"></label> <span id="rlabel" class="dim" title="${esc(SHELP.turns)}">Whole session</span></p>` : ''}
@@ -604,6 +607,9 @@ function drawSettings(s) {
     <form id="pset"><input name="p" value="${esc(s.projects)}" aria-label="Projects folder" ${dis}><button class="btn" ${dis}>Save folder</button></form>
     <h3>Session stores</h3><p class="dim">Where each harness's sessions were found. Point one elsewhere or turn it off in config.toml or with <code>csviz set '{"pi":"off"}'</code>.</p>
     <ul>${(s.harnesses || []).map(h => `<li><span>${esc(h.label)} <small class="dim">${esc(h.found ? h.path : h.set === 'off' ? '' : 'not found on this machine')}</small></span>${h.set === 'off' ? '<span class="tag">off</span>' : h.found ? '' : '<span class="tag">not found</span>'}</li>`).join('')}</ul>
+    <h3>Other machines</h3><p class="dim">Peers are other csviz servers whose sessions merge into every view, tagged with their machine. Set with <code>csviz set '{"peers":["https://host.tailnet.ts.net"]}'</code>; every peer shares the one token.</p>
+    ${(s.peers || []).length ? `<ul>${s.peers.map(p => `<li><span>${esc(p)}</span></li>`).join('')}</ul>` : '<p class="dim">No peers; this server shows only its own sessions.</p>'}
+    <p><label><input type="checkbox" id="share" ${s.share ? 'checked' : ''}> Share this machine's sessions with peers</label> <small class="dim">Off by default; leave it off on a work machine. Needs a token.</small></p>
     <h3>Open notes with</h3>${seg('viewer', 'Open notes with', [['obsidian', 'Obsidian'], ['system', 'System default app'], ['command', 'A command']])}
     <div ${s.viewer === 'command' ? '' : 'hidden'}><p class="dim">{path} is replaced by the note's full path. $VARIABLES are expanded; no shell runs.</p>
     <form id="vcmd"><input name="p" value="${esc(s.viewer_cmd)}" placeholder="code {path}" aria-label="Viewer command"><button class="btn">Save command</button></form>
@@ -710,6 +716,7 @@ $('#settings').onclick = e => {
 };
 $('#settings').onchange = e => {
   if (e.target.dataset.feat) saveSetting({ hide: [...document.querySelectorAll('[data-feat]:not(:checked)')].map(c => c.dataset.feat) }).then(() => load());
+  if (e.target.id === 'share') saveSetting({ share: e.target.checked });
   if (e.target.dataset.debug) saveSetting({ debug: [...document.querySelectorAll('[data-debug]:checked')].map(c => c.dataset.debug) }).then(drawLog);
 };
 $('#settings').onsubmit = e => {

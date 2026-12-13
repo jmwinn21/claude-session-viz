@@ -2,7 +2,12 @@
 package model
 
 import (
+	"cmp"
+	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -96,6 +101,7 @@ func (m *Model) Refresh() error {
 		m.cmu.Lock()
 		m.cfg.IgnoreSkills, m.cfg.Hide = c.IgnoreSkills, c.Hide
 		m.cfg.OpenCode, m.cfg.Pi = c.OpenCode, c.Pi
+		m.cfg.Peers, m.cfg.Token = c.Peers, c.Token
 		if !m.Pinned {
 			m.cfg.Vaults, m.cfg.Projects = c.Vaults, c.Projects
 		}
@@ -141,6 +147,37 @@ func (m *Model) Refresh() error {
 	s := &Snap{Sync: res, ByID: map[string]*stats.Row{}, Links: map[string]link.Links{}, NoteSessions: map[*vault.Note][]string{}}
 	for _, e := range res.Errors {
 		s.Warnings = append(s.Warnings, "skipped "+e)
+	}
+	// Peers: another csviz server's sessions merge in, tagged with its machine name. They are
+	// not archived: an unreachable peer drops out of views until it answers again.
+	m.cmu.RLock()
+	peers, token, skip := slices.Clone(m.cfg.Peers), m.cfg.Token, slices.Clone(m.cfg.IgnoreSkills)
+	m.cmu.RUnlock()
+	seen := map[string]bool{}
+	for _, x := range ss {
+		seen[x.ID] = true
+	}
+	for _, p := range peers {
+		ex, err := fetchPeer(p, token)
+		if err != nil {
+			s.Warnings = append(s.Warnings, fmt.Sprintf("peer %s: %v", p, err))
+			diag.Logf("import", "peer %s: %v", p, err)
+			continue
+		}
+		n := 0
+		for _, x := range ex.Sessions {
+			if seen[x.ID] || slices.ContainsFunc(skip, x.UsesSkill) {
+				continue // a session both machines have (synced folders) shows once
+			}
+			seen[x.ID] = true
+			x.Machine = cmp.Or(ex.Machine, p)
+			ss = append(ss, x)
+			n++
+		}
+		diag.Logf("import", "peer %s (%s): %d sessions", p, ex.Machine, n)
+	}
+	if len(peers) > 0 {
+		sort.Slice(ss, func(i, j int) bool { return ss[i].Start.After(ss[j].Start) })
 	}
 	loaded := map[string]*vault.Vault{}
 	for _, p := range m.cfg.Vaults {
@@ -235,6 +272,42 @@ func (m *Model) Refresh() error {
 // TasksPath is tasks.toml beside config.toml.
 func TasksPath(configPath string) string {
 	return filepath.Join(filepath.Dir(configPath), "tasks.toml")
+}
+
+// Export is what /api/export serves to peers: this machine's name and its own sessions.
+type Export struct {
+	Machine  string           `json:"machine"`
+	Sessions []*parse.Session `json:"sessions"`
+}
+
+// Hostname is this machine's short, lower-case name ("homelab"), the tag peers show.
+func Hostname() string {
+	h, _ := os.Hostname()
+	return strings.ToLower(strings.SplitN(h, ".", 2)[0])
+}
+
+// fetchPeer reads another csviz server's sessions from its /api/export.
+// ponytail: the whole export (~8 MB for 250 sessions) on every Refresh; add gzip or an ETag if peers grow.
+func fetchPeer(base, token string) (Export, error) {
+	var ex Export
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimSuffix(base, "/")+"/api/export", nil)
+	if err != nil {
+		return ex, err
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return ex, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ex, fmt.Errorf("%s (is share = true in its config.toml, with the same token?)", resp.Status)
+	}
+	return ex, json.NewDecoder(resp.Body).Decode(&ex)
 }
 
 // classify gives every session its task type. Cheap (a few phrase lookups per session), so it

@@ -32,9 +32,15 @@ type Config struct {
 	Pi       string `toml:"pi"`
 	// Token guards `csviz serve` when it listens on an address others can reach; "" is open.
 	Token string `toml:"token"`
-	Theme    string `toml:"theme"`   // system (default), light or dark
-	Palette  string `toml:"palette"` // csviz (default) or omatic
-	Font     string `toml:"font"`    // csviz (default), system, mono, or an installed font's name
+	// Peers are other csviz servers (http(s) URLs) whose sessions merge into this one's views.
+	// Peer requests authenticate with Token, so every peer shares the one token.
+	Peers []string `toml:"peers"`
+	// Share lets peers read this machine's sessions (/api/export). Off by default, so a machine
+	// joins federation only when its own config opts in; it also needs a Token.
+	Share   bool   `toml:"share"`
+	Theme   string `toml:"theme"`   // system (default), light or dark
+	Palette string `toml:"palette"` // csviz (default) or omatic
+	Font    string `toml:"font"`    // csviz (default), system, mono, or an installed font's name
 	// IgnoreSkills drops every session that ran one of these skills or slash commands.
 	IgnoreSkills []string `toml:"ignore_skills"`
 	// Viewer opens notes: obsidian (default), system, or command, which runs ViewerCmd ("code {path}").

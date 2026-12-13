@@ -75,7 +75,7 @@ csviz serve                 # browser view at http://127.0.0.1:8765
 csviz serve --addr :9000    # another port; on anything but 127.0.0.1 it warns unless `token` is set
 csviz vault [list|add|rm]   # linked Obsidian vaults, see below
 csviz json /api/sessions    # print API data as JSON, for scripts
-csviz set '{"theme":"dark"}'  # change settings (keys: theme, palette, font, vaults, ignore_skills, projects, opencode, pi, token, viewer, viewer_cmd, debug, hide)
+csviz set '{"theme":"dark"}'  # change settings (keys: theme, palette, font, vaults, ignore_skills, projects, opencode, pi, token, peers, share, viewer, viewer_cmd, debug, hide)
 csviz open NOTE_ID          # open a note (id from /api/session or /api/graph) with your viewer
 csviz digest                # write a note of the last 7 days' sessions into <first vault>/csviz/
 ```
@@ -294,6 +294,8 @@ projects = "~/.claude/projects"            # default; the Claude Code projects f
 opencode = ""                              # "" auto-detects ~/.local/share/opencode/opencode.db; "off" or a path
 pi       = ""                              # "" auto-detects ~/.pi/agent/sessions; "off" or a path
 token    = ""                              # require this token for `csviz serve`; see "csviz on your phone"
+peers    = []                              # other csviz servers to merge in; see "Sessions from other machines"
+share    = false                           # let peers read this machine's sessions (needs token)
 vaults   = ["~/notes", "~/work-vault"]
 theme    = "system"                        # system, light or dark (desktop, browser, Herdr mod)
 palette  = "csviz"                         # csviz or omatic
@@ -370,6 +372,28 @@ If csviz lives somewhere else, the mod asks for its path and remembers it.
 
 Each machine keeps its own archive of its own sessions.
 
+## Sessions from other machines
+
+One csviz can show every machine's sessions: each machine runs `csviz serve` (behind
+`tailscale serve`, as in "csviz on your phone"), and each lists the others as peers. On every
+import a server reads its peers' sessions from `/api/export` and merges them in, tagged with the
+machine's name (filter the list with it, e.g. `homelab`). They are not archived: a peer that is
+off drops out until it answers again, with a warning in the status line.
+
+A machine shares nothing unless its own config opts in, so a work laptop that runs csviz stays
+out unless you turn sharing on there. On each machine that should share:
+
+```sh
+csviz set '{"share":true}'                                    # off by default; needs a token
+csviz set '{"token":"the-same-token-on-every-machine"}'       # peers send it as a Bearer header
+csviz set '{"peers":["https://homelab.<tailnet>.ts.net"]}'   # the machines to read from
+```
+
+Sharing is also a switch in Settings (desktop, browser and Herdr mod); `share = false` opts a
+machine back out. A server never passes on sessions it merged from a peer, so two machines can
+list each other. Live shows only this machine's running sessions, and the resume command only
+works on the machine the session ran on.
+
 ## Session archive
 
 Claude Code deletes transcripts older than `cleanupPeriodDays` (default 30); OpenCode and pi keep
@@ -426,6 +450,8 @@ how vaults are indexed.
   typing in Find stay at about a quarter of that at 800 nodes and 3,600 edges. Turning an edge type,
   node type or Min links on or off rebuilds the lines and costs about half. Much larger graphs can
   hit the limit: narrow the date range.
+
+- A peer's sessions are downloaded whole on every import (several MB for a few hundred sessions).
 
 ## License
 

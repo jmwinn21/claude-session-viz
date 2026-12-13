@@ -31,6 +31,7 @@ const hms = (t) => new Date(t).toTimeString().slice(0, 8);
 // The browser UI has the same list (internal/web/assets/app.js); change both.
 const SHELP = {
   harness: 'The coding harness the session ran in: Claude Code, OpenCode or pi. Filter the list with its name, e.g. opencode',
+  machine: 'The machine the session ran on. This server\'s own sessions have no tag; peer servers (config.toml peers) show their short host name, e.g. homelab',
   project: 'The folder the harness ran in',
   start: 'When the first message of the session was written',
   duration: 'Time from the first message to the last, idle time included',
@@ -295,7 +296,7 @@ export default class Csviz extends View {
   list(t, cx) {
     const q = this.filter.value().toLowerCase();
     const hits = q && this.hitsFor === q.trim() ? this.hits : {};
-    const rows = this.sessions.filter((s) => !q || hits[s.id] || `${s.title} ${s.project} ${s.start} ${s.model} ${s.harness} ${HARNESS[s.harness] || ""} ${(s.skills || []).join(" ")} ${s.task} ${(s.tasks || []).map((k) => "task:" + k).join(" ")}`.toLowerCase().includes(q));
+    const rows = this.sessions.filter((s) => !q || hits[s.id] || `${s.title} ${s.project} ${s.start} ${s.model} ${s.harness} ${HARNESS[s.harness] || ""} ${s.machine || ""} ${(s.skills || []).join(" ")} ${s.task} ${(s.tasks || []).map((k) => "task:" + k).join(" ")}`.toLowerCase().includes(q));
     const linked = this.sessions.filter((s) => s.notes).length;
     const total = this.sessions.reduce((a, s) => a + s.cost, 0);
     const first = this.sessions.map((s) => s.start).sort()[0];
@@ -309,7 +310,7 @@ export default class Csviz extends View {
           .children([
             div().w(118).flex_none().text_color(t.dim).child(s.start),
             div().w(140).flex_none().truncate().text_color(t.muted).child(base(s.project)),
-            v_flex().flex_1().min_w(0).children([div().truncate().child(s.title + (s.archived ? "  (archived)" : "") + (s.harness && s.harness !== "claude" ? `  · ${HARNESS[s.harness] || s.harness}` : "")),
+            v_flex().flex_1().min_w(0).children([div().truncate().child(s.title + (s.archived ? "  (archived)" : "") + (s.harness && s.harness !== "claude" ? `  · ${HARNESS[s.harness] || s.harness}` : "") + (s.machine ? `  · @${s.machine}` : "")),
               on("sessions.model") && s.skills?.length ? div().truncate().text_size(11).text_color(t.muted).child(s.skills.map((k) => "/" + k).join("  ")) : null,
               ...(hits[s.id] || []).slice(0, 2).map((x) => div().truncate().text_size(11).text_color(t.dim).child(x))].filter(Boolean)),
             on("sessions.task") ? div().w(100).flex_none().truncate().text_color(t.muted).child(s.task || "") : null,
@@ -705,6 +706,10 @@ export default class Csviz extends View {
       ...(s.harnesses || []).map((h) => h_flex().gap(10).px(10).py(6).rounded(6).bg(t.raised).children([
         div().flex_1().child(`${h.label}  ·  ${h.found ? h.path : h.set === "off" ? "off" : "not found on this machine"}`),
       ])),
+      head3("Other machines"),
+      div().text_color(t.dim).child((s.peers || []).length ? `Peers merged into every view: ${s.peers.join(", ")}. Change with csviz set '{"peers":[...]}'.` : `No peers; add one with csviz set '{"peers":["https://host.tailnet.ts.net"]}'.`),
+      h_flex().gap(4).items_center().children([btn("share", "Share this machine's sessions with peers", !!s.share, (_e, cx) => this.save({ share: !s.share }, cx)),
+        div().text_color(t.dim).child("Off by default; leave it off on a work machine. Needs a token.")]),
       head3("Open notes with"), seg("viewer", [["obsidian", "Obsidian"], ["system", "System default app"], ["command", "A command"]]),
       ...(s.viewer === "command" ? [
         div().text_color(t.dim).child("{path} is replaced by the note's full path. $VARIABLES are expanded; no shell runs."),

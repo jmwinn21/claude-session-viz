@@ -15,6 +15,7 @@ import (
 	"csviz/internal/graph"
 	"csviz/internal/harness"
 	"csviz/internal/model"
+	"csviz/internal/parse"
 	"csviz/internal/stats"
 	"csviz/internal/vault"
 )
@@ -27,6 +28,7 @@ type summary struct {
 	Title       string   `json:"title"`
 	Project     string   `json:"project"`
 	Harness     string   `json:"harness"` // "claude", "opencode" or "pi"
+	Machine     string   `json:"machine"` // "" for this machine, else the peer's short host name
 	Start       string   `json:"start"`
 	DurationSec float64  `json:"durationSec"`
 	Cost        float64  `json:"cost"`
@@ -59,7 +61,7 @@ func sum(s *model.Snap, r *stats.Row) summary {
 		notes = len(s.Links[r.S.ID].All())
 	}
 	label, ids := s.Task(r.S.ID)
-	return summary{Task: label, Tasks: ids, ID: r.S.ID, Title: r.S.Title, Project: r.S.Project, Harness: harness.Of(r.S), Start: r.S.Start.Local().Format("2006-01-02 15:04"),
+	return summary{Task: label, Tasks: ids, ID: r.S.ID, Title: r.S.Title, Project: r.S.Project, Harness: harness.Of(r.S), Machine: r.S.Machine, Start: r.S.Start.Local().Format("2006-01-02 15:04"),
 		DurationSec: r.Duration.Seconds(), Cost: r.Cost, Tokens: r.Usage.Total(), CacheHit: r.CacheHit,
 		Tools: r.ToolCount, Errors: r.Errors, Notes: notes, Archived: r.S.Archived,
 		Model: r.MainModel(), Skills: slices.Compact(slices.Sorted(slices.Values(r.S.Skills)))}
@@ -105,6 +107,24 @@ func Handler(m *model.Model) http.Handler {
 		out := make([]summary, len(s.Rows))
 		for i := range s.Rows {
 			out[i] = sum(s, &s.Rows[i])
+		}
+		writeJSON(w, out)
+	})
+
+	// This machine's own sessions, for another csviz server that lists it in `peers`. Off unless
+	// config.toml says `share = true` and sets a token, so a machine never shares by accident.
+	// Sessions merged in from peers are left out: two servers that peer each other never loop.
+	mux.HandleFunc("GET /api/export", func(w http.ResponseWriter, r *http.Request) {
+		c, err := config.Load(m.ConfigPath)
+		if err != nil || !c.Share || c.Token == "" {
+			http.Error(w, "this csviz does not share its sessions (config.toml: share = true and a token)", http.StatusForbidden)
+			return
+		}
+		out := model.Export{Machine: model.Hostname(), Sessions: []*parse.Session{}}
+		for _, row := range m.Snap().Rows {
+			if row.S.Machine == "" {
+				out.Sessions = append(out.Sessions, row.S)
+			}
 		}
 		writeJSON(w, out)
 	})

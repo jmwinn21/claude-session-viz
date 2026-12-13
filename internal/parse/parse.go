@@ -73,15 +73,18 @@ type Session struct {
 	ID, Project, Title, Path string
 	// Harness is the coding harness the session ran in: "claude", "opencode" or "pi".
 	// "" means Claude Code (sessions archived before harnesses were recorded).
-	Harness                string
-	Start, End               time.Time
-	Prompts                  []Prompt
-	Turns                    []Turn
-	Tools                    []ToolCall
-	Subagents                []*Session
-	Skills                   []string // slash commands and Skill tool calls, e.g. "daily-brief", "superpowers:brainstorming"
-	Skipped                  int
-	Archived                 bool
+	Harness string
+	// Machine is the host the session ran on: "" for this machine, else the peer's
+	// short host name (set when another csviz server's sessions are merged in).
+	Machine    string
+	Start, End time.Time
+	Prompts    []Prompt
+	Turns      []Turn
+	Tools      []ToolCall
+	Subagents  []*Session
+	Skills     []string // slash commands and Skill tool calls, e.g. "daily-brief", "superpowers:brainstorming"
+	Skipped    int
+	Archived   bool
 }
 
 // ByModel sums usage per model, subagents included.

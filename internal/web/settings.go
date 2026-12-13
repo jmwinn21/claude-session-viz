@@ -68,7 +68,7 @@ func settings(m *model.Model) (map[string]any, error) {
 		return l
 	}
 	return map[string]any{"ignore_skills": list(c.IgnoreSkills), "theme": c.Theme, "palette": c.Palette, "font": c.Font, "projects": config.Contract(c.Projects),
-		"vaults": vaults, "harnesses": harnesses(c), "configPath": m.ConfigPath, "pinned": m.Pinned, "viewer": c.Viewer, "viewer_cmd": c.ViewerCmd,
+		"vaults": vaults, "harnesses": harnesses(c), "peers": list(c.Peers), "share": c.Share, "configPath": m.ConfigPath, "pinned": m.Pinned, "viewer": c.Viewer, "viewer_cmd": c.ViewerCmd,
 		"debug": list(c.Debug), "debugCategories": diag.Categories, "hide": list(c.Hide), "features": Features, "logPath": diag.Path()}, nil
 }
 
@@ -120,6 +120,28 @@ func saveSettings(m *model.Model, body map[string]json.RawMessage) error {
 				return fmt.Errorf("token must be 8–128 characters with no spaces or quotes")
 			}
 			set[key] = v
+		case "share": // opt in to peers reading this machine's sessions
+			var v bool
+			if json.Unmarshal(raw, &v) != nil {
+				return fmt.Errorf("share must be true or false")
+			}
+			set[key] = v
+		case "peers": // other csviz servers to pull sessions from; applies on the next Refresh
+			var vs []string
+			if json.Unmarshal(raw, &vs) != nil {
+				return fmt.Errorf("peers must be a list of http(s) URLs")
+			}
+			out := []string{}
+			for _, v := range vs {
+				v = strings.TrimRight(strings.TrimSpace(v), "/")
+				if !strings.HasPrefix(v, "http://") && !strings.HasPrefix(v, "https://") {
+					return fmt.Errorf("peers: %q is not an http(s) URL", v)
+				}
+				if !slices.Contains(out, v) {
+					out = append(out, v)
+				}
+			}
+			set[key] = out
 		case "vaults":
 			var vs []string
 			if json.Unmarshal(raw, &vs) != nil {
@@ -204,7 +226,7 @@ func saveSettings(m *model.Model, body map[string]json.RawMessage) error {
 		diag.Set(d)
 		diag.Logf(d0(d), "logging %v", d)
 	}
-	if set["vaults"] != nil || set["projects"] != nil || set["ignore_skills"] != nil || set["opencode"] != nil || set["pi"] != nil {
+	if set["vaults"] != nil || set["projects"] != nil || set["ignore_skills"] != nil || set["opencode"] != nil || set["pi"] != nil || set["peers"] != nil {
 		return m.Refresh()
 	}
 	return nil

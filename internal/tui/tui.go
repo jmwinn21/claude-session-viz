@@ -131,7 +131,7 @@ func (u *ui) reload() {
 		r := &s.Rows[i]
 		start := r.S.Start.Local().Format("2006-01-02 15:04")
 		task, ids := s.Task(r.S.ID)
-		if q != "" && !inPrompts[r.S.ID] && !strings.Contains(strings.ToLower(r.S.Title+" "+r.S.Project+" "+start+" "+r.MainModel()+" "+harness.Of(r.S)+" "+harness.Label(r.S)+" "+strings.Join(r.S.Skills, " ")+" "+task+" task:"+strings.Join(ids, " task:")), q) {
+		if q != "" && !inPrompts[r.S.ID] && !strings.Contains(strings.ToLower(r.S.Title+" "+r.S.Project+" "+start+" "+r.MainModel()+" "+harness.Of(r.S)+" "+harness.Label(r.S)+" "+r.S.Machine+" "+strings.Join(r.S.Skills, " ")+" "+task+" task:"+strings.Join(ids, " task:")), q) {
 			continue
 		}
 		u.rows = append(u.rows, r)
@@ -390,8 +390,12 @@ func (u *ui) renderSession(s *model.Snap) string {
 	}
 	u.notes = s.Links[u.curID].All()
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s\n%s\n\n", boldT.Render(r.S.Title), dimT.Render(fmt.Sprintf("%s   %s   %s   %s   $%.2f   %s tokens   %.0f%% cache hits",
-		harness.Label(r.S), r.S.Project, r.S.Start.Local().Format("2006-01-02 15:04"), fmtDur(r.Duration), r.Cost, fmtTok(r.Usage.Total()), r.CacheHit*100)))
+	machine := ""
+	if r.S.Machine != "" {
+		machine = "@" + r.S.Machine + "   "
+	}
+	fmt.Fprintf(&b, "%s\n%s\n\n", boldT.Render(r.S.Title), dimT.Render(fmt.Sprintf("%s%s   %s   %s   %s   $%.2f   %s tokens   %.0f%% cache hits",
+		machine, harness.Label(r.S), r.S.Project, r.S.Start.Local().Format("2006-01-02 15:04"), fmtDur(r.Duration), r.Cost, fmtTok(r.Usage.Total()), r.CacheHit*100)))
 	if tr := s.Tasks[u.curID]; s.Shows("sessions.task") {
 		if tr.Primary == "" {
 			b.WriteString(boldT.Render("Task") + dimT.Render(" none matched") + "\n")
