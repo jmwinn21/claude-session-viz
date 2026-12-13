@@ -17,11 +17,11 @@ import (
 // pi writes subagent sessions as plain sessions of their own, so they import unlinked.
 type Pi struct{ Root string }
 
-func (p Pi) ID() string                    { return "pi" }
-func (p Pi) Path() string                  { return p.Root }
-func (p Pi) Prefix() string                { return p.fs().prefix() }
-func (p Pi) fs() fileSource                { return fileSource{root: p.Root} }
-func (p Pi) Scan() ([]Entry, error)        { return p.fs().Scan() }
+func (p Pi) ID() string                              { return "pi" }
+func (p Pi) Path() string                            { return p.Root }
+func (p Pi) Prefix() string                          { return p.fs().prefix() }
+func (p Pi) fs() fileSource                          { return fileSource{root: p.Root} }
+func (p Pi) Scan() ([]Entry, error)                  { return p.fs().Scan() }
 func (p Pi) Recent(w time.Duration) ([]Entry, error) { return p.fs().Recent(w) }
 
 func (p Pi) Load(e Entry) (*parse.Session, error) {
@@ -52,7 +52,7 @@ type piEntry struct {
 
 type piUsage struct {
 	Input, Output, CacheRead, CacheWrite, Reasoning int64
-	Cost struct{ Total float64 } `json:"cost"`
+	Cost                                            struct{ Total float64 } `json:"cost"`
 }
 
 // piBlock is one content block: text, thinking or a tool call.

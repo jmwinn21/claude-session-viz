@@ -105,8 +105,8 @@ func (o *OpenCode) Recent(within time.Duration) ([]Entry, error) {
 
 // ocMessage is session_message.data for the types csviz reads.
 type ocMessage struct {
-	Text   string `json:"text"` // user
-	Model  struct {
+	Text  string `json:"text"` // user
+	Model struct {
 		ID string `json:"id"`
 	} `json:"model"` // assistant
 	Tokens struct {

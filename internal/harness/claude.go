@@ -85,10 +85,10 @@ func (f fileSource) Recent(within time.Duration) ([]Entry, error) {
 // transcripts in <id>/subagents/.
 type Claude struct{ Root string }
 
-func (c Claude) ID() string       { return "claude" }
-func (c Claude) Path() string     { return c.Root }
-func (c Claude) Prefix() string   { return c.fs().prefix() }
-func (c Claude) fs() fileSource   { return fileSource{c.Root, parse.SubagentFiles} }
+func (c Claude) ID() string             { return "claude" }
+func (c Claude) Path() string           { return c.Root }
+func (c Claude) Prefix() string         { return c.fs().prefix() }
+func (c Claude) fs() fileSource         { return fileSource{c.Root, parse.SubagentFiles} }
 func (c Claude) Scan() ([]Entry, error) { return c.fs().Scan() }
 func (c Claude) Recent(within time.Duration) ([]Entry, error) {
 	return c.fs().Recent(within)
@@ -105,5 +105,3 @@ func (c Claude) Load(e Entry) (*parse.Session, error) {
 	}
 	return s, nil
 }
-
-

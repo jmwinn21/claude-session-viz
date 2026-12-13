@@ -44,7 +44,9 @@ func TestResumePerHarness(t *testing.T) {
 	}
 }
 
-func hasSuffix(s, suffix string) bool { return len(s) >= len(suffix) && s[len(s)-len(suffix):] == suffix }
+func hasSuffix(s, suffix string) bool {
+	return len(s) >= len(suffix) && s[len(s)-len(suffix):] == suffix
+}
 
 func TestFileSourceFingerprintFollowsFiles(t *testing.T) {
 	dir := t.TempDir()

@@ -69,7 +69,7 @@ func resolve(v, def string) string {
 	}
 }
 
-func isDir(p string) bool  { fi, err := os.Stat(p); return err == nil && fi.IsDir() }
+func isDir(p string) bool      { fi, err := os.Stat(p); return err == nil && fi.IsDir() }
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
 func home(parts ...string) string {

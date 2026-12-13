@@ -51,9 +51,9 @@ func TestPromptCosts(t *testing.T) {
 func TestHarnessReportedCost(t *testing.T) {
 	prices := map[string]config.Price{"a": {Output: 1}}
 	ss := []*parse.Session{{Turns: []parse.Turn{
-		{Model: "a", Usage: parse.Usage{Output: 1e6}},                       // priced: $1
-		{Model: "b", Usage: parse.Usage{Output: 1e6}, Cost: 0.25},          // unpriced, reported: $0.25
-		{Model: "c", Usage: parse.Usage{Output: 1e6}},                      // unpriced, nothing reported
+		{Model: "a", Usage: parse.Usage{Output: 1e6}},             // priced: $1
+		{Model: "b", Usage: parse.Usage{Output: 1e6}, Cost: 0.25}, // unpriced, reported: $0.25
+		{Model: "c", Usage: parse.Usage{Output: 1e6}},             // unpriced, nothing reported
 	}}}
 	rows := Rows(ss, prices)
 	if rows[0].Cost != 1.25 {
