@@ -282,7 +282,7 @@ works on a trusted LAN, but set a token first, and serve again to apply it:
 csviz set '{"token":"a-long-random-string"}'
 ```
 
-Then open `http://<machine>:8765/?token=a-long-random-string` once; a cookie keeps you in.
+Then open `http://<machine>:8765/?token=a-long-random-string` once; a cookie keeps you in for 400 days, also in the installed phone app.
 Scripts pass `Authorization: Bearer a-long-random-string`.
 
 ## Configure

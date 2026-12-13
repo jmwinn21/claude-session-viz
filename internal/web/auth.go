@@ -17,7 +17,8 @@ func Protect(h http.Handler, token string) http.Handler {
 	ok := func(got string) bool { return subtle.ConstantTimeCompare([]byte(got), []byte(token)) == 1 }
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.URL.Query().Get("token"); ok(got) {
-			http.SetCookie(w, &http.Cookie{Name: "csviz_token", Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode})
+			// MaxAge keeps it past a restart: a home-screen app on iOS drops session cookies when it closes
+			http.SetCookie(w, &http.Cookie{Name: "csviz_token", Value: token, Path: "/", MaxAge: 400 * 24 * 3600, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 			u := r.URL
 			q := u.Query()
 			q.Del("token")

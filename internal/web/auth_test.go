@@ -37,7 +37,7 @@ func TestProtect(t *testing.T) {
 		t.Fatalf("?token = %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 	cookies := rec.Result().Cookies()
-	if len(cookies) != 1 || cookies[0].Name != "csviz_token" {
+	if len(cookies) != 1 || cookies[0].Name != "csviz_token" || cookies[0].MaxAge < 30*24*3600 { // a session cookie logs the iOS app out on close
 		t.Fatalf("cookies = %v", cookies)
 	}
 	// the cookie then passes on its own
