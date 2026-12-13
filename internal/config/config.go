@@ -26,9 +26,13 @@ type Config struct {
 	Projects string   `toml:"projects"`
 	Vaults   []string `toml:"vaults"`
 	Store    string   `toml:"store"`
-	Theme    string   `toml:"theme"`   // system (default), light or dark
-	Palette  string   `toml:"palette"` // csviz (default) or omatic
-	Font     string   `toml:"font"`    // csviz (default), system, mono, or an installed font's name
+	// OpenCode and Pi locate those harnesses' session stores. "" auto-detects the standard
+	// location (used when it exists), "off" leaves the harness out, any other value is the path.
+	OpenCode string `toml:"opencode"`
+	Pi       string `toml:"pi"`
+	Theme    string `toml:"theme"`   // system (default), light or dark
+	Palette  string `toml:"palette"` // csviz (default) or omatic
+	Font     string `toml:"font"`    // csviz (default), system, mono, or an installed font's name
 	// IgnoreSkills drops every session that ran one of these skills or slash commands.
 	IgnoreSkills []string `toml:"ignore_skills"`
 	// Viewer opens notes: obsidian (default), system, or command, which runs ViewerCmd ("code {path}").
@@ -78,6 +82,11 @@ func Load(path string) (Config, error) {
 	c.Projects, c.Store = Expand(c.Projects), Expand(c.Store)
 	for i, v := range c.Vaults {
 		c.Vaults[i] = Expand(v)
+	}
+	for _, p := range []*string{&c.OpenCode, &c.Pi} {
+		if *p != "" && *p != "off" {
+			*p = Expand(*p)
+		}
 	}
 	return c, nil
 }

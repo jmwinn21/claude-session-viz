@@ -1,4 +1,4 @@
-// Package store keeps parsed sessions in SQLite so they outlive Claude Code's transcript cleanup.
+// Package store keeps parsed sessions in SQLite so they outlive the harnesses' transcript cleanup.
 package store
 
 import (
@@ -15,6 +15,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"csviz/internal/harness"
 	"csviz/internal/parse"
 )
 
@@ -81,23 +82,9 @@ func open(path string, reset bool) (*Store, error) {
 
 func (s *Store) Close() error { return s.db.Close() }
 
-// fingerprint covers the session file and its subagent files.
-func fingerprint(path string) (string, error) {
-	files := append([]string{path}, parse.SubagentFiles(path)...)
-	var size, mtime int64
-	for _, f := range files {
-		fi, err := os.Stat(f)
-		if err != nil {
-			return "", err
-		}
-		size += fi.Size()
-		mtime = max(mtime, fi.ModTime().UnixNano())
-	}
-	return fmt.Sprintf("v%d:%d:%d:%d", parse.Version, len(files), size, mtime), nil
-}
-
-// Sync re-parses new or changed transcripts and marks vanished ones archived.
-func (s *Store) Sync(root string) (SyncResult, error) {
+// Sync re-parses the source's new or changed sessions and marks vanished ones archived.
+// Only store keys the source owns (its Prefix) are archived, so other harnesses are untouched.
+func (s *Store) Sync(src harness.Source) (SyncResult, error) {
 	var res SyncResult
 	known := map[string]string{}
 	rows, err := s.db.Query("SELECT path, fingerprint FROM sessions")
@@ -114,29 +101,24 @@ func (s *Store) Sync(root string) (SyncResult, error) {
 	}
 	rows.Close()
 
-	files, err := parse.Scan(root)
+	entries, err := src.Scan()
 	if err != nil {
 		return res, err
 	}
 	type job struct {
-		path, fp string
-		sess     *parse.Session
-		err      error
+		entry harness.Entry
+		sess  *parse.Session
+		err   error
 	}
 	var jobs []*job
 	seen := map[string]bool{}
-	for _, f := range files {
-		seen[f] = true
-		fp, err := fingerprint(f)
-		if err != nil {
-			res.Errors = append(res.Errors, err.Error())
-			continue
-		}
-		if known[f] == fp {
+	for _, e := range entries {
+		seen[e.Path] = true
+		if known[e.Path] == e.Fingerprint {
 			res.Unchanged++
 			continue
 		}
-		jobs = append(jobs, &job{path: f, fp: fp})
+		jobs = append(jobs, &job{entry: e})
 	}
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, runtime.NumCPU())
@@ -145,7 +127,7 @@ func (s *Store) Sync(root string) (SyncResult, error) {
 		go func() {
 			defer wg.Done()
 			sem <- struct{}{}
-			j.sess, j.err = parse.Load(j.path)
+			j.sess, j.err = src.Load(j.entry)
 			<-sem
 		}()
 	}
@@ -158,7 +140,7 @@ func (s *Store) Sync(root string) (SyncResult, error) {
 	defer tx.Rollback()
 	for _, j := range jobs {
 		if j.err != nil {
-			res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", j.path, j.err))
+			res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", j.entry.Path, j.err))
 			continue
 		}
 		data, err := json.Marshal(j.sess)
@@ -167,13 +149,14 @@ func (s *Store) Sync(root string) (SyncResult, error) {
 		}
 		if _, err := tx.Exec(`INSERT INTO sessions(path, fingerprint, archived, data) VALUES(?, ?, 0, ?)
 			ON CONFLICT(path) DO UPDATE SET fingerprint = excluded.fingerprint, archived = 0, data = excluded.data`,
-			j.path, j.fp, data); err != nil {
+			j.entry.Path, j.entry.Fingerprint, data); err != nil {
 			return res, err
 		}
 		res.Parsed++
 	}
+	prefix := src.Prefix()
 	for p := range known {
-		if !seen[p] {
+		if !seen[p] && strings.HasPrefix(p, prefix) {
 			if _, err := tx.Exec("UPDATE sessions SET archived = 1 WHERE path = ?", p); err != nil {
 				return res, err
 			}

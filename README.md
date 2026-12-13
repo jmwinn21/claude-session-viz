@@ -1,7 +1,8 @@
 # csviz
 
-See your Claude Code sessions: what each one did, what it cost, which tools it ran, and which
-Obsidian notes it touched or is about.
+See your coding-agent sessions: what each one did, what it cost, which tools it ran, and which
+Obsidian notes it touched or is about. Works with Claude Code, OpenCode and pi (see
+[Harnesses](#harnesses)).
 
 - `csviz` opens the terminal UI.
 - `csviz app` opens the desktop window with the same views plus a session, note and topic graph.
@@ -11,7 +12,9 @@ Obsidian notes it touched or is about.
 ## Install
 
 Requires Go 1.27.4 or newer (older Go downloads the right toolchain itself when `GOTOOLCHAIN=auto`,
-the default) and Claude Code, whose transcripts live in `~/.claude/projects`.
+the default) and at least one harness's session store: Claude Code's `~/.claude/projects`,
+OpenCode's `~/.local/share/opencode/opencode.db` or pi's `~/.pi/agent/sessions`, found
+automatically when present.
 
 ```sh
 git clone <repo-url> claude-session-viz && cd claude-session-viz
@@ -72,7 +75,7 @@ csviz serve                 # browser view at http://127.0.0.1:8765
 csviz serve --addr :9000    # another port; anything but 127.0.0.1 exposes your sessions to the network
 csviz vault [list|add|rm]   # linked Obsidian vaults, see below
 csviz json /api/sessions    # print API data as JSON, for scripts
-csviz set '{"theme":"dark"}'  # change settings (keys: theme, palette, font, vaults, ignore_skills, projects, viewer, viewer_cmd, debug, hide)
+csviz set '{"theme":"dark"}'  # change settings (keys: theme, palette, font, vaults, ignore_skills, projects, opencode, pi, viewer, viewer_cmd, debug, hide)
 csviz open NOTE_ID          # open a note (id from /api/session or /api/graph) with your viewer
 csviz digest                # write a note of the last 7 days' sessions into <first vault>/csviz/
 ```
@@ -82,8 +85,9 @@ has these views (the terminal UI has all but Note, Explore, Insights, Graph and 
 Insights inside Tools; the Herdr mod all but Note):
 
 - **Sessions:** an activity heatmap and every session, newest first, with its task type, the model
-  that cost the most and the skills it ran. Filter by title, project, date, model, skill or task type
-  (`task:<id>` lists one type and its narrower types). Three or more letters also search everything you typed to Claude, and show the matching
+  that cost the most, the skills it ran and a tag for sessions not from Claude Code. Filter by title,
+  project, date, model, harness (`opencode`, `pi`), skill or task type
+  (`task:<id>` lists one type and its narrower types). Three or more letters also search everything you typed to the harness, and show the matching
   lines (in the Herdr mod, press Enter to search prompts). The desktop and browser table shows 200
   rows, then "Show the next 500".
 - **Session:** your prompts in order, subagents (click to expand), linked notes, topics and related
@@ -91,14 +95,15 @@ Insights inside Tools; the Herdr mod all but Note):
   at a time in the Herdr mod. Each prompt shows what it cost (every turn until your next prompt,
   subagents included), and failed tool calls show their error. Desktop, browser and Herdr add a chart of
   the context sent per turn and the cost so far, and a **Replay** slider that rewinds the timeline
-  to any moment. **Resume:** copy the `claude --resume` command (desktop and browser),
-  press `R` (TUI, returns to csviz when Claude exits) or "Resume in a new tab" (Herdr).
+  to any moment. **Resume:** copy the session's resume command (`claude --resume`,
+  `opencode --session` or `pi --session`, desktop and browser),
+  press `R` (TUI, returns to csviz when the harness exits) or "Resume in a new tab" (Herdr).
   In the desktop, browser and Herdr views, hover any figure, heading, chart or control for what it
   means and how it is worked out (cost, cache hits, context, touched vs topic-matched notes).
 - **Note:** click a note's name in a session, or double-click it in the graph, for every session
   that touched or matched it, with the time and cost of those sessions. "Open note" opens it in your viewer.
-- **Live:** sessions written to in the last 30 minutes, read straight from the transcripts every few
-  seconds: working or idle, cost and tokens so far, the burn rate in dollars per hour, the last
+- **Live:** sessions written to in the last 30 minutes, read straight from the harnesses' stores
+  every few seconds: working or idle, cost and tokens so far, the burn rate in dollars per hour, the last
   prompt and tool call. "Import and
   rebuild graph" adds them to the other views.
 - **Cost:** total spend, tokens and cache hits; cost per day, cache hits per day (a drop often
@@ -118,10 +123,41 @@ Insights inside Tools; the Herdr mod all but Note):
 - **Settings** (desktop, browser and Herdr): appearance (follow the system, or Herdr in the mod;
   light; dark), colours (csviz or Omatic), font (csviz, System, Monospace or any installed font by
   name; Herdr applies only a name, the TUI uses the terminal's font), linked vaults, hidden skills, the Claude Code projects
-  folder, the note viewer, diagnostic logs and **Show**: tick off any view or section you don't use
+  folder, where each harness's sessions were found, the note viewer, diagnostic logs and **Show**: tick off any view or section you don't use
   and every front end hides it. Changes are saved to `config.toml`; from scripts, use `csviz set '{"theme":"dark"}'`.
   Started with `--vault` or `--projects`, csviz keeps those for the run and greys out vaults and
   the projects folder.
+
+### Harnesses
+
+csviz reads sessions from every coding harness it finds on the machine:
+
+- **Claude Code:** JSONL transcripts in `~/.claude/projects` (the `projects` setting).
+- **OpenCode:** the SQLite store `~/.local/share/opencode/opencode.db`. Subagent sessions attach to
+  their parent session.
+- **pi:** JSONL sessions in `~/.pi/agent/sessions`.
+
+Sessions from every harness mix in all views and link to vault notes the same way; a tag marks the
+non-Claude ones and the filter matches the harness name. Tool names are shown in Claude Code's
+spelling (`read`, `shell` and `subagent` show as `Read`, `Bash` and `Task`) so tools, files, links
+and the tool flow line up across harnesses. Resume uses each harness's own command.
+
+Cost: priced Claude models use the price table as before. A model with no entry there costs what
+the harness reported — OpenCode and pi record the actual cost of every turn — and only models with
+neither price nor reported cost count as $0 and show in "No price for…". Task types, skills,
+hidden skills, the archive and Live all work per harness the same way.
+
+To point csviz at a store somewhere else, or to leave a harness out entirely:
+
+```toml
+# ~/.config/csviz/config.toml
+opencode = "~/mnt/laptop/opencode.db"   # another location for the OpenCode database
+pi = "off"                              # don't read pi sessions at all
+```
+
+Both default to their standard location when it exists (the equivalent of `csviz set
+'{"pi":"off"}'` works too). Hiding a harness's sessions never deletes or archives them; turning it
+back on shows them again. `Settings` lists every harness and where it was found.
 
 ### Task types
 
@@ -228,7 +264,9 @@ Several paths print one JSON array. `/api/live` and `/api/log` alone skip the im
 `~/.config/csviz/config.toml` (macOS: `~/Library/Application Support/csviz/`, Windows: `%AppData%\csviz\`):
 
 ```toml
-projects = "~/.claude/projects"            # default
+projects = "~/.claude/projects"            # default; the Claude Code projects folder
+opencode = ""                              # "" auto-detects ~/.local/share/opencode/opencode.db; "off" or a path
+pi       = ""                              # "" auto-detects ~/.pi/agent/sessions; "off" or a path
 vaults   = ["~/notes", "~/work-vault"]
 theme    = "system"                        # system, light or dark (desktop, browser, Herdr mod)
 palette  = "csviz"                         # csviz or omatic
@@ -307,8 +345,8 @@ Each machine keeps its own archive of its own sessions.
 
 ## Session archive
 
-Claude Code deletes transcripts older than `cleanupPeriodDays` (default 30). csviz copies every
-session it sees into `~/.local/share/csviz/csviz.db` (macOS and Windows: next to the config file).
+Claude Code deletes transcripts older than `cleanupPeriodDays` (default 30); OpenCode and pi keep
+theirs. csviz copies every session it sees into `~/.local/share/csviz/csviz.db` (macOS and Windows: next to the config file).
 Sessions stay there after the transcript is deleted and show as "archived". Only new or changed
 transcripts are read on each start or refresh. After an upgrade that records something new (such
 as the skills a session ran), csviz re-reads every transcript once; on a large archive the first

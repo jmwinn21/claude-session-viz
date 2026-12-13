@@ -41,6 +41,8 @@ type Turn struct {
 	ID, Model string
 	Time      time.Time
 	Usage     Usage
+	// Cost is the turn's actual price in USD when the harness reports one (OpenCode, pi), else 0.
+	Cost float64
 }
 
 type ToolCall struct {
@@ -53,8 +55,8 @@ type ToolCall struct {
 }
 
 // Version changes whenever parsing changes what a Session holds, so the store re-reads every
-// transcript once.
-const Version = 4
+// transcript once. It versions every harness's parser (internal/harness), not just this file.
+const Version = 5
 
 // UsesSkill reports whether the session ran skill, with or without a plugin prefix ("x" matches "plugin:x").
 func (s *Session) UsesSkill(skill string) bool {
@@ -69,6 +71,9 @@ func (s *Session) UsesSkill(skill string) bool {
 
 type Session struct {
 	ID, Project, Title, Path string
+	// Harness is the coding harness the session ran in: "claude", "opencode" or "pi".
+	// "" means Claude Code (sessions archived before harnesses were recorded).
+	Harness                string
 	Start, End               time.Time
 	Prompts                  []Prompt
 	Turns                    []Turn
@@ -82,19 +87,33 @@ type Session struct {
 // ByModel sums usage per model, subagents included.
 func (s *Session) ByModel() map[string]Usage {
 	out := map[string]Usage{}
-	var walk func(*Session)
-	walk = func(x *Session) {
+	s.walk(func(x *Session) {
 		for _, t := range x.Turns {
 			u := out[t.Model]
 			u.Add(t.Usage)
 			out[t.Model] = u
 		}
-		for _, sub := range x.Subagents {
-			walk(sub)
-		}
-	}
-	walk(s)
+	})
 	return out
+}
+
+// ByModelCost sums the harness-reported actual cost per model, subagents included
+// (0 for harnesses that report no cost, like Claude Code).
+func (s *Session) ByModelCost() map[string]float64 {
+	out := map[string]float64{}
+	s.walk(func(x *Session) {
+		for _, t := range x.Turns {
+			out[t.Model] += t.Cost
+		}
+	})
+	return out
+}
+
+func (s *Session) walk(f func(*Session)) {
+	f(s)
+	for _, sub := range s.Subagents {
+		sub.walk(f)
+	}
 }
 
 // AllTools returns tool calls of the session and its subagents.
@@ -284,7 +303,7 @@ func (p *parser) assistant(m *rawMessage, t time.Time) {
 			}
 		}
 		p.tools[bl.ID] = len(p.s.Tools)
-		p.s.Tools = append(p.s.Tools, ToolCall{ID: bl.ID, Name: bl.Name, Start: t, Summary: summarize(bl.Input), Paths: paths(bl.Input)})
+		p.s.Tools = append(p.s.Tools, ToolCall{ID: bl.ID, Name: bl.Name, Start: t, Summary: Summarize(bl.Input), Paths: Paths(bl.Input)})
 	}
 }
 
@@ -380,10 +399,11 @@ func (p *parser) prompt(text string, meta bool, t time.Time) {
 	}
 }
 
-func summarize(in json.RawMessage) string {
+// Summarize picks the most telling value out of a tool call's input (any harness).
+func Summarize(in json.RawMessage) string {
 	var m map[string]any
 	_ = json.Unmarshal(in, &m)
-	for _, k := range []string{"command", "file_path", "path", "pattern", "url", "query", "description", "prompt", "skill"} {
+	for _, k := range []string{"command", "file_path", "filePath", "path", "pattern", "url", "query", "description", "prompt", "skill", "name"} {
 		if v, ok := m[k].(string); ok && v != "" {
 			return Truncate(v, 200)
 		}
@@ -393,12 +413,13 @@ func summarize(in json.RawMessage) string {
 
 var pathRe = regexp.MustCompile(`(?:^|[\s'"=:(])((?:~/|/)[^\s'"();|&<>]+)`)
 
-// paths pulls file paths from tool input; Bash commands are scanned for absolute or ~ paths.
-func paths(in json.RawMessage) []string {
+// Paths pulls file paths from tool input; Bash commands are scanned for absolute or ~ paths.
+// file_path is Claude Code's spelling, filePath OpenCode's, path pi's.
+func Paths(in json.RawMessage) []string {
 	var m map[string]any
 	_ = json.Unmarshal(in, &m)
 	var out []string
-	for _, k := range []string{"file_path", "path", "notebook_path"} {
+	for _, k := range []string{"file_path", "filePath", "path", "notebook_path"} {
 		if v, ok := m[k].(string); ok && v != "" {
 			out = append(out, filepath.Clean(config.Expand(v)))
 		}
@@ -409,4 +430,22 @@ func paths(in json.RawMessage) []string {
 		}
 	}
 	return out
+}
+
+// canonicalTool maps other harnesses' tool names to Claude Code's, so a file read shows as
+// "Read" wherever it ran. Unknown names keep their harness spelling.
+var canonicalTool = map[string]string{
+	"read": "Read", "write": "Write", "edit": "Edit", "multiedit": "MultiEdit",
+	"bash": "Bash", "shell": "Bash", "grep": "Grep", "glob": "Glob", "find": "Glob", "ls": "LS",
+	"task": "Task", "subagent": "Task", "webfetch": "WebFetch", "websearch": "WebSearch",
+	"skill": "Skill", "todo": "TodoWrite", "todowrite": "TodoWrite", "notebookedit": "NotebookEdit",
+	"question": "Question",
+}
+
+// CanonicalTool returns the Claude Code spelling of another harness's tool name, or name unchanged.
+func CanonicalTool(name string) string {
+	if c, ok := canonicalTool[strings.ToLower(name)]; ok {
+		return c
+	}
+	return name
 }

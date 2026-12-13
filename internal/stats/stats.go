@@ -70,15 +70,29 @@ func Rows(ss []*parse.Session, prices map[string]config.Price) []Row {
 	out := make([]Row, len(ss))
 	for i, s := range ss {
 		bm := s.ByModel()
+		actual := s.ByModelCost()
 		var total parse.Usage
 		for _, u := range bm {
 			total.Add(u)
 		}
-		cost, unp := Cost(bm, prices)
+		// A model with no entry in the price table costs what the harness says it did
+		// (OpenCode and pi report actual cost); only models with neither count as unpriced.
+		var cost float64
+		var unp []string
 		mc := map[string]float64{}
 		for m, u := range bm {
-			mc[m], _ = Cost(map[string]parse.Usage{m: u}, prices)
+			c, _ := Cost(map[string]parse.Usage{m: u}, prices)
+			if _, ok := prices[m]; !ok {
+				if a := actual[m]; a > 0 {
+					c = a
+				} else {
+					unp = append(unp, m)
+				}
+			}
+			mc[m] = c
+			cost += c
 		}
+		sort.Strings(unp)
 		tools := s.AllTools()
 		errs := 0
 		for _, t := range tools {

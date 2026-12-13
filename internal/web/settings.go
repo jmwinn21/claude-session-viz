@@ -11,6 +11,7 @@ import (
 
 	"csviz/internal/config"
 	"csviz/internal/diag"
+	"csviz/internal/harness"
 	"csviz/internal/model"
 	"csviz/internal/osopen"
 )
@@ -18,6 +19,32 @@ import (
 type vaultOut struct {
 	Path  string `json:"path"`
 	Found bool   `json:"found"`
+}
+
+// harnessOut is one session source for the Settings view: what it is, where it reads, whether
+// it was found on this machine, and the config value that located it ("", "off" or a path).
+type harnessOut struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Path  string `json:"path"`
+	Found bool   `json:"found"`
+	Set   string `json:"set"`
+}
+
+// harnesses describes every harness csviz can read: the active ones from the sources, plus any
+// the config turned off or names a path for.
+func harnesses(c config.Config) []harnessOut {
+	cfgVal := map[string]string{"claude": "on", "opencode": c.OpenCode, "pi": c.Pi}
+	on := map[string]string{}
+	for _, s := range harness.Sources(c) {
+		on[s.ID()] = config.Contract(s.Path())
+	}
+	var out []harnessOut
+	for _, id := range []string{"claude", "opencode", "pi"} {
+		h := harnessOut{ID: id, Label: harness.Labels[id], Path: on[id], Found: on[id] != "", Set: cfgVal[id]}
+		out = append(out, h)
+	}
+	return out
 }
 
 // fontName keeps a font name safe to put in CSS: no quotes, semicolons or braces
@@ -41,7 +68,7 @@ func settings(m *model.Model) (map[string]any, error) {
 		return l
 	}
 	return map[string]any{"ignore_skills": list(c.IgnoreSkills), "theme": c.Theme, "palette": c.Palette, "font": c.Font, "projects": config.Contract(c.Projects),
-		"vaults": vaults, "configPath": m.ConfigPath, "pinned": m.Pinned, "viewer": c.Viewer, "viewer_cmd": c.ViewerCmd,
+		"vaults": vaults, "harnesses": harnesses(c), "configPath": m.ConfigPath, "pinned": m.Pinned, "viewer": c.Viewer, "viewer_cmd": c.ViewerCmd,
 		"debug": list(c.Debug), "debugCategories": diag.Categories, "hide": list(c.Hide), "features": Features, "logPath": diag.Path()}, nil
 }
 
@@ -72,6 +99,18 @@ func saveSettings(m *model.Model, body map[string]json.RawMessage) error {
 				return fmt.Errorf("projects: %s is not a folder", v)
 			}
 			set[key] = config.Contract(config.Expand(v))
+		case "opencode", "pi": // "" auto-detects, "off" disables, anything else must exist
+			var v string
+			if json.Unmarshal(raw, &v) != nil {
+				return fmt.Errorf("%s must be \"off\" or a path", key)
+			}
+			if v = strings.TrimSpace(v); v != "" && v != "off" {
+				if _, err := os.Stat(config.Expand(v)); err != nil {
+					return fmt.Errorf("%s: %s not found", key, v)
+				}
+				v = config.Contract(config.Expand(v))
+			}
+			set[key] = v
 		case "vaults":
 			var vs []string
 			if json.Unmarshal(raw, &vs) != nil {
@@ -156,7 +195,7 @@ func saveSettings(m *model.Model, body map[string]json.RawMessage) error {
 		diag.Set(d)
 		diag.Logf(d0(d), "logging %v", d)
 	}
-	if set["vaults"] != nil || set["projects"] != nil || set["ignore_skills"] != nil {
+	if set["vaults"] != nil || set["projects"] != nil || set["ignore_skills"] != nil || set["opencode"] != nil || set["pi"] != nil {
 		return m.Refresh()
 	}
 	return nil

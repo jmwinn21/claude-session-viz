@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"io/fs"
 	"net/http"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"csviz/internal/config"
 	"csviz/internal/diag"
 	"csviz/internal/graph"
+	"csviz/internal/harness"
 	"csviz/internal/model"
 	"csviz/internal/stats"
 	"csviz/internal/vault"
@@ -26,6 +26,7 @@ type summary struct {
 	ID          string   `json:"id"`
 	Title       string   `json:"title"`
 	Project     string   `json:"project"`
+	Harness     string   `json:"harness"` // "claude", "opencode" or "pi"
 	Start       string   `json:"start"`
 	DurationSec float64  `json:"durationSec"`
 	Cost        float64  `json:"cost"`
@@ -58,7 +59,7 @@ func sum(s *model.Snap, r *stats.Row) summary {
 		notes = len(s.Links[r.S.ID].All())
 	}
 	label, ids := s.Task(r.S.ID)
-	return summary{Task: label, Tasks: ids, ID: r.S.ID, Title: r.S.Title, Project: r.S.Project, Start: r.S.Start.Local().Format("2006-01-02 15:04"),
+	return summary{Task: label, Tasks: ids, ID: r.S.ID, Title: r.S.Title, Project: r.S.Project, Harness: harness.Of(r.S), Start: r.S.Start.Local().Format("2006-01-02 15:04"),
 		DurationSec: r.Duration.Seconds(), Cost: r.Cost, Tokens: r.Usage.Total(), CacheHit: r.CacheHit,
 		Tools: r.ToolCount, Errors: r.Errors, Notes: notes, Archived: r.S.Archived,
 		Model: r.MainModel(), Skills: slices.Compact(slices.Sorted(slices.Values(r.S.Skills)))}
@@ -66,13 +67,8 @@ func sum(s *model.Snap, r *stats.Row) summary {
 
 func noteID(v *vault.Vault, n *vault.Note) string { return "n:" + v.Name + "/" + n.Rel }
 
-// resume is the shell command that continues a session where it ran: cmd.exe on Windows, else POSIX sh.
-func resume(r *stats.Row) string {
-	if runtime.GOOS == "windows" {
-		return `cd /d "` + r.S.Project + `" && claude --resume ` + r.S.ID
-	}
-	return "cd '" + strings.ReplaceAll(r.S.Project, "'", `'\''`) + "' && claude --resume " + r.S.ID
-}
+// resume is the shell command that continues a session in its harness, from its project folder.
+func resume(r *stats.Row) string { return harness.Resume(r.S) }
 
 // NoSnap lists API paths that answer without the session snapshot, so `csviz json` can skip the import.
 var NoSnap = []string{"/api/live", "/api/log"}
@@ -135,7 +131,9 @@ func Handler(m *model.Model) http.Handler {
 			also = append(also, s.TaskSet.Label(a))
 		}
 		task := map[string]any{"label": s.TaskSet.Label(tr.Primary), "why": tr.Why, "also": also}
+		name, args := harness.ResumeArgs(row.S)
 		writeJSON(w, map[string]any{"session": row.S, "summary": sum(s, row), "task": task, "notes": notes, "topics": s.Topics(id), "related": related, "resume": resume(row),
+			"resumeArgv": append([]string{name}, args...),
 			"promptCost": stats.PromptCosts(row.S, s.Prices), "turnCost": stats.TurnCosts(row.S, s.Prices)})
 	})
 

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"csviz/internal/harness"
 )
 
 func copyFixture(t *testing.T, root string) string {
@@ -31,14 +33,14 @@ func TestSyncArchivesDeletedTranscripts(t *testing.T) {
 	}
 	defer st.Close()
 
-	if r, _ := st.Sync(root); r.Parsed != 1 {
+	if r, _ := st.Sync(harness.Claude{Root: root}); r.Parsed != 1 {
 		t.Fatalf("first sync parsed %d", r.Parsed)
 	}
-	if r, _ := st.Sync(root); r.Unchanged != 1 || r.Parsed != 0 {
+	if r, _ := st.Sync(harness.Claude{Root: root}); r.Unchanged != 1 || r.Parsed != 0 {
 		t.Fatalf("second sync = %+v", r)
 	}
 	os.Remove(f)
-	if r, _ := st.Sync(root); r.Archived != 1 {
+	if r, _ := st.Sync(harness.Claude{Root: root}); r.Archived != 1 {
 		t.Fatalf("after delete = %+v", r)
 	}
 	ss, _ := st.Sessions()
@@ -47,7 +49,7 @@ func TestSyncArchivesDeletedTranscripts(t *testing.T) {
 	}
 	copyFixture(t, root)
 	os.Chtimes(f, time.Now().Add(time.Hour), time.Now().Add(time.Hour))
-	if r, _ := st.Sync(root); r.Parsed != 1 {
+	if r, _ := st.Sync(harness.Claude{Root: root}); r.Parsed != 1 {
 		t.Fatalf("after restore = %+v", r)
 	}
 	if ss, _ = st.Sessions(); ss[0].Archived {
@@ -81,7 +83,7 @@ func TestConcurrentSyncsShareOneArchive(t *testing.T) {
 		go func() {
 			st, err := Open(db, false)
 			if err == nil {
-				_, err = st.Sync(root)
+				_, err = st.Sync(harness.Claude{Root: root})
 				st.Close()
 			}
 			errs <- err

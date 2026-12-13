@@ -30,13 +30,14 @@ const hms = (t) => new Date(t).toTimeString().slice(0, 8);
 // SHELP: hover text for the Session view, what each figure means and how it is worked out.
 // The browser UI has the same list (internal/web/assets/app.js); change both.
 const SHELP = {
-  project: 'The folder Claude Code ran in',
+  harness: 'The coding harness the session ran in: Claude Code, OpenCode or pi. Filter the list with its name, e.g. opencode',
+  project: 'The folder the harness ran in',
   start: 'When the first message of the session was written',
   duration: 'Time from the first message to the last, idle time included',
-  cost: 'Estimated API price: tokens of every turn, subagents included, times the model\'s price per million tokens. Models with no known price count as $0',
+  cost: 'Estimated API price: tokens of every turn, subagents included, times the model\'s price per million tokens. Models with no known price count the cost the harness reported (OpenCode, pi), or $0',
   tokens: 'Every token billed: input + output + cache writes + cache reads, subagents included',
   cache: 'Cache reads ÷ all input (new input + cache reads + cache writes). Cache reads cost about a tenth of new input, so higher is cheaper',
-  resume: 'Command that reopens this session in Claude Code, from its folder',
+  resume: 'Command that reopens this session in its harness, from its folder',
   context: 'Tokens sent to the model on each turn (input + cache reads + cache writes): how full the context window was. Main session only',
   costLine: 'Running total of the main session\'s turns. Subagent turns are left out, so it can end below the cost above',
   replay: 'Drag to rewind: the timeline and chart stop at that moment',
@@ -56,6 +57,9 @@ const SHELP = {
   task: 'Task type from tasks.toml: a skill it ran scores 3, its project 2, a type\'s word in the title 2, in the first 3 prompts 1. The highest score of 2 or more wins; filter with task:<id>',
 };
 const tipped = (id, key, text) => div().id(id).tooltip(SHELP[key]).child(text);
+
+// Harness names for display and filtering (summary.harness is "claude", "opencode" or "pi").
+const HARNESS = { claude: "Claude Code", opencode: "OpenCode", pi: "pi" };
 
 // Settings from config.toml (theme, palette), shared with the desktop app and browser view.
 let prefs = {};
@@ -291,7 +295,7 @@ export default class Csviz extends View {
   list(t, cx) {
     const q = this.filter.value().toLowerCase();
     const hits = q && this.hitsFor === q.trim() ? this.hits : {};
-    const rows = this.sessions.filter((s) => !q || hits[s.id] || `${s.title} ${s.project} ${s.start} ${s.model} ${(s.skills || []).join(" ")} ${s.task} ${(s.tasks || []).map((k) => "task:" + k).join(" ")}`.toLowerCase().includes(q));
+    const rows = this.sessions.filter((s) => !q || hits[s.id] || `${s.title} ${s.project} ${s.start} ${s.model} ${s.harness} ${HARNESS[s.harness] || ""} ${(s.skills || []).join(" ")} ${s.task} ${(s.tasks || []).map((k) => "task:" + k).join(" ")}`.toLowerCase().includes(q));
     const linked = this.sessions.filter((s) => s.notes).length;
     const total = this.sessions.reduce((a, s) => a + s.cost, 0);
     const first = this.sessions.map((s) => s.start).sort()[0];
@@ -305,7 +309,7 @@ export default class Csviz extends View {
           .children([
             div().w(118).flex_none().text_color(t.dim).child(s.start),
             div().w(140).flex_none().truncate().text_color(t.muted).child(base(s.project)),
-            v_flex().flex_1().min_w(0).children([div().truncate().child(s.title + (s.archived ? "  (archived)" : "")),
+            v_flex().flex_1().min_w(0).children([div().truncate().child(s.title + (s.archived ? "  (archived)" : "") + (s.harness && s.harness !== "claude" ? `  · ${HARNESS[s.harness] || s.harness}` : "")),
               on("sessions.model") && s.skills?.length ? div().truncate().text_size(11).text_color(t.muted).child(s.skills.map((k) => "/" + k).join("  ")) : null,
               ...(hits[s.id] || []).slice(0, 2).map((x) => div().truncate().text_size(11).text_color(t.dim).child(x))].filter(Boolean)),
             on("sessions.task") ? div().w(100).flex_none().truncate().text_color(t.muted).child(s.task || "") : null,
@@ -327,7 +331,7 @@ export default class Csviz extends View {
     if (d.error) return empty(t, d.error);
     const sm = d.summary, s = d.session;
     const side = v_flex().w(280).flex_none().gap(6).children([
-      btn("resume", "Resume in a new tab", true, () => run("tab.new", { name: sm.title.slice(0, 30), folder: s.Project, argv: ["claude", "--resume", s.ID] })).tooltip("Open a Herdr tab in the session's folder running claude --resume, to carry on where it stopped"),
+      btn("resume", "Resume in a new tab", true, () => run("tab.new", { name: sm.title.slice(0, 30), folder: s.Project, argv: d.resumeArgv || ["claude", "--resume", s.ID] })).tooltip("Open a Herdr tab in the session's folder running its harness's resume command, to carry on where it stopped"),
       on("view.explore") && on("explore.compare") ? btn("cmp-add", this.cmp.includes(sm.id) ? "In compare" : `Compare (${this.cmp.length}/2)`, this.cmp.includes(sm.id), (_e, cx) => this.addCompare(sm.id, cx)).tooltip("Pick two sessions to see side by side on the Explore tab") : null,
       ...(on("sessions.task") ? [head3("Task", SHELP.task), d.task?.why?.length
         ? v_flex().children([div().child(d.task.label), div().text_size(11).text_color(t.dim).child(d.task.why.join(", ")), d.task.also.length ? div().text_size(11).text_color(t.dim).child("Also: " + d.task.also.join(", ")) : null].filter(Boolean))
@@ -372,7 +376,7 @@ export default class Csviz extends View {
           div().text_size(12).text_color(t.muted).child(`${usd(r.cost)}   ${tok(r.tokens)} tokens   ${r.turns} turns   ${plural(r.tools, "tool call")}   started ${r.start.slice(11)}   last write ${r.active}${on("live.burn") ? burn(r) : ""}`),
           r.lastPrompt ? div().truncate().child(r.lastPrompt) : null,
           r.lastTool ? div().truncate().text_size(12).text_color(t.dim).child(r.lastTool) : null,
-        ].filter(Boolean))) : [empty(t, "No session is running. Start Claude Code and it shows up here within a few seconds.")]),
+        ].filter(Boolean))) : [empty(t, "No session is running. Start a harness and it shows up here within a few seconds.")]),
     ]);
   }
 
@@ -696,6 +700,11 @@ export default class Csviz extends View {
       row(this.skills, "save-skills", "Save skills", (_e, cx) => this.saveSkills(cx)),
       head3("Claude Code projects folder"),
       row(this.projects, "save-projects", "Save folder", (_e, cx) => this.save({ projects: this.projects.value().trim() }, cx)),
+      head3("Session stores"),
+      div().text_color(t.dim).child("Where each harness's sessions were found. Change paths or turn a harness off with csviz set or config.toml."),
+      ...(s.harnesses || []).map((h) => h_flex().gap(10).px(10).py(6).rounded(6).bg(t.raised).children([
+        div().flex_1().child(`${h.label}  ·  ${h.found ? h.path : h.set === "off" ? "off" : "not found on this machine"}`),
+      ])),
       head3("Open notes with"), seg("viewer", [["obsidian", "Obsidian"], ["system", "System default app"], ["command", "A command"]]),
       ...(s.viewer === "command" ? [
         div().text_color(t.dim).child("{path} is replaced by the note's full path. $VARIABLES are expanded; no shell runs."),

@@ -14,6 +14,7 @@ import (
 
 	"csviz/internal/config"
 	"csviz/internal/diag"
+	"csviz/internal/harness"
 	"csviz/internal/model"
 	"csviz/internal/store"
 	"csviz/internal/tui"
@@ -86,8 +87,8 @@ func main() {
 			cfg.Vaults = append(cfg.Vaults, config.Expand(v))
 		}
 	}
-	if _, err := os.Stat(cfg.Projects); err != nil {
-		die("projects dir %s not found; pass --projects DIR or set `projects` in %s", cfg.Projects, *cfgPath)
+	if len(harness.Sources(cfg)) == 0 {
+		die("no session stores found: no Claude Code projects dir (%s), OpenCode database or pi sessions; pass --projects DIR or set harness paths in %s", cfg.Projects, *cfgPath)
 	}
 	st, err := store.Open(cfg.Store, *reset)
 	if err != nil {

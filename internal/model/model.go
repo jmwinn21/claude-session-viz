@@ -3,7 +3,6 @@ package model
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -15,6 +14,7 @@ import (
 
 	"csviz/internal/config"
 	"csviz/internal/diag"
+	"csviz/internal/harness"
 	"csviz/internal/link"
 	"csviz/internal/osopen"
 	"csviz/internal/parse"
@@ -95,29 +95,49 @@ func (m *Model) Refresh() error {
 	if c, err := config.Load(m.ConfigPath); err == nil && m.ConfigPath != "" {
 		m.cmu.Lock()
 		m.cfg.IgnoreSkills, m.cfg.Hide = c.IgnoreSkills, c.Hide
+		m.cfg.OpenCode, m.cfg.Pi = c.OpenCode, c.Pi
 		if !m.Pinned {
 			m.cfg.Vaults, m.cfg.Projects = c.Vaults, c.Projects
 		}
 		m.cmu.Unlock()
 		diag.Set(c.Debug)
 	}
-	res, err := m.store.Sync(m.cfg.Projects)
-	if err != nil {
-		return err
+	m.cmu.RLock()
+	srcs := harness.Sources(m.cfg)
+	m.cmu.RUnlock()
+	var res store.SyncResult
+	active := map[string]bool{}
+	for _, src := range srcs {
+		active[src.ID()] = true
+		r, err := m.store.Sync(src)
+		if err != nil {
+			harness.Close(srcs)
+			return err
+		}
+		res.Parsed, res.Unchanged, res.Archived = res.Parsed+r.Parsed, res.Unchanged+r.Unchanged, res.Archived+r.Archived
+		for _, e := range r.Errors {
+			res.Errors = append(res.Errors, src.ID()+": "+e)
+		}
+		diag.Logf("import", "%s: %d parsed, %d unchanged, %d archived, %d errors", src.ID(), r.Parsed, r.Unchanged, r.Archived, len(r.Errors))
+		for _, e := range r.Errors {
+			diag.Logf("import", "error: %s", e)
+		}
 	}
-	diag.Logf("import", "%s: %d parsed, %d unchanged, %d archived, %d errors in %s", m.cfg.Projects, res.Parsed, res.Unchanged, res.Archived, len(res.Errors), time.Since(t0).Round(time.Millisecond))
-	for _, e := range res.Errors {
-		diag.Logf("import", "error: %s", e)
-	}
+	harness.Close(srcs)
+	diag.Logf("import", "import ran in %s", time.Since(t0).Round(time.Millisecond))
 	ss, err := m.store.Sessions()
 	if err != nil {
 		return err
 	}
 	n := len(ss)
 	ss = slices.DeleteFunc(ss, func(x *parse.Session) bool {
+		// a harness that is off or gone hides its sessions without archiving them
+		if !active[harness.Of(x)] {
+			return true
+		}
 		return slices.ContainsFunc(m.cfg.IgnoreSkills, x.UsesSkill)
 	})
-	diag.Logf("import", "%d sessions, %d hidden by skills %v", n, n-len(ss), m.cfg.IgnoreSkills)
+	diag.Logf("import", "%d sessions, %d hidden by skills or harnesses %v", n, n-len(ss), m.cfg.IgnoreSkills)
 	s := &Snap{Sync: res, ByID: map[string]*stats.Row{}, Links: map[string]link.Links{}, NoteSessions: map[*vault.Note][]string{}}
 	for _, e := range res.Errors {
 		s.Warnings = append(s.Warnings, "skipped "+e)
@@ -424,49 +444,42 @@ type liveEntry struct {
 	s   *parse.Session
 }
 
-// Live parses the transcripts written in the last `within`, newest first. It reads the files
-// directly, so it works before and between imports; unchanged files are not parsed again.
+// Live parses the sessions written in the last `within`, newest first, in every active harness.
+// It reads the stores directly, so it works before and between imports; unchanged sessions are
+// not parsed again.
 func (m *Model) Live(within time.Duration) ([]LiveRow, error) {
 	m.cmu.RLock()
-	root, skip := m.cfg.Projects, m.cfg.IgnoreSkills
+	skip := m.cfg.IgnoreSkills
+	srcs := harness.Sources(m.cfg)
 	m.cmu.RUnlock()
-	files, err := parse.Scan(root)
-	if err != nil {
-		return nil, err
-	}
+	defer harness.Close(srcs)
 	m.lmu.Lock()
 	defer m.lmu.Unlock()
 	next := map[string]liveEntry{}
 	var ss []*parse.Session
 	active := map[*parse.Session]time.Time{}
-	for _, f := range files {
-		var size int64
-		var mod time.Time
-		for _, x := range append([]string{f}, parse.SubagentFiles(f)...) {
-			if fi, err := os.Stat(x); err == nil {
-				size += fi.Size()
-				if fi.ModTime().After(mod) {
-					mod = fi.ModTime()
-				}
-			}
-		}
-		if time.Since(mod) > within {
+	for _, src := range srcs {
+		entries, err := src.Recent(within)
+		if err != nil {
+			diag.Logf("import", "live: %s: %v", src.ID(), err)
 			continue
 		}
-		key := fmt.Sprint(size, mod.UnixNano())
-		e, ok := m.live[f]
-		if !ok || e.key != key {
-			s, err := parse.Load(f)
-			if err != nil {
-				diag.Logf("import", "live: %s: %v", f, err)
-				continue
+		for _, e := range entries {
+			key := src.ID() + "\n" + e.Path
+			le, ok := m.live[key]
+			if !ok || le.key != e.Fingerprint {
+				s, err := src.Load(e)
+				if err != nil {
+					diag.Logf("import", "live: %s: %v", e.Path, err)
+					continue
+				}
+				le = liveEntry{e.Fingerprint, s}
 			}
-			e = liveEntry{key, s}
-		}
-		next[f] = e
-		if !slices.ContainsFunc(skip, e.s.UsesSkill) {
-			ss = append(ss, e.s)
-			active[e.s] = mod
+			next[key] = le
+			if !slices.ContainsFunc(skip, le.s.UsesSkill) {
+				ss = append(ss, le.s)
+				active[le.s] = e.Mod
+			}
 		}
 	}
 	m.live = next

@@ -24,8 +24,9 @@ Try changes against a scratch archive so the real one is untouched:
 | Path | What it does |
 |---|---|
 | `cmd/csviz` | CLI entry: `tui`, `app`, `serve`, `vault`, `json`, `set`, `digest`. `desktop.go` / `nodesktop.go` switch on the `desktop` build tag |
-| `internal/parse` | JSONL transcript parser: prompts, tool calls, usage, subagents, skills. Bump `parse.Version` when a Session gains data, so the store re-reads every transcript once |
-| `internal/store` | SQLite archive (modernc, no cgo): sessions, plus parsed vault notes (`notes.go`) so a new process starts incremental. Several csviz processes may share one file: keep WAL, `busy_timeout` and `_txlock=immediate` |
+| `internal/parse` | Claude Code JSONL transcript parser: prompts, tool calls, usage, subagents, skills; plus the shared `Summarize`/`Paths`/`CanonicalTool` helpers every harness uses. Bump `parse.Version` when a Session gains data or any harness's parsing changes, so the store re-reads every transcript once |
+| `internal/harness` | The harness sources (Claude Code, OpenCode, pi) behind one `Source` interface (Scan/Recent/Load, store-key Prefix, Path). `Sources(cfg)` auto-detects from the config ("" standard location, "off", or a path); Claude is skipped when its folder is missing. OpenCode reads `opencode.db` with modernc (no cgo; close it after a scan round). pi subagents are plain sessions of their own |
+| `internal/store` | SQLite archive (modernc, no cgo): sessions, plus parsed vault notes (`notes.go`) so a new process starts incremental. `Sync(src)` imports one harness source and archives only keys with that source's `Prefix`, so a harness that is off loses no rows. Several csviz processes may share one file: keep WAL, `busy_timeout` and `_txlock=immediate` |
 | `internal/vault` | Obsidian vault index: titles, aliases, tags, wikilinks. `Load(root, prev)` reuses notes with unchanged size and mtime and parses the rest on all CPUs. Bump `vault.Version` when a Note gains data, so stored notes are parsed again |
 | `internal/link` | Session-to-note links: touched (paths in tool calls) and topic match through `link.Index`, a phrase-to-notes map built once per load. Links are cached per session in the archive (`model/linkcache.go`); bump `link.Version` when matching changes |
 | `internal/task` | Task types: `tasks.toml` beside `config.toml` (or `Default()`), `Classify` scores skills, project and `alt` words in the title and first 3 prompts and says why. Computed on every Refresh (not cached); `Snap.Tasks` is shared by every `Range` |
@@ -58,6 +59,12 @@ Vault indexing and topic matching, with timings and known weaknesses: [docs/inde
   `runtime.GOOS` check. Check with `make windows`.
 - **Session view hover help** lives in `SHELP`, once in `internal/web/assets/app.js` and once in
   `herdr/csviz/main.js`. Change a calculation, update both texts. A new figure in that view gets one.
+- **Tool names are canonicalized at parse time** to Claude Code's spelling (`read`→`Read`,
+  `shell`→`Bash`, `subagent`→`Task`, `parse.CanonicalTool`), so link kinds, `stats.TopBash` and the
+  tool flow need no harness cases. Unknown names pass through.
+- **Cost falls back to the harness.** `Turn.Cost` holds the actual cost a harness reported
+  (OpenCode, pi); `stats.Rows` uses it only for models missing from the price table, so Claude
+  prices still win and "No price for…" means neither source has a number.
 - **Herdr mod:** `render` re-runs on every Herdr state change, so keep it cheap (cap long lists).
   Herdr interrupts a render after 50 ms, and `window.paint_path` makes one host call per path
   command on every render: cache work between renders (the graph keeps `this.scene` and its

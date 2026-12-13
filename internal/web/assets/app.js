@@ -79,7 +79,7 @@ async function load1() {
   const first = sessions.map(s => s.start).sort()[0], linked = sessions.filter(s => s.notes).length;
   $('#hero').innerHTML = sessions.length
     ? `<b>${sessions.length}</b> sessions since ${esc(new Date(first).toLocaleDateString([], { day: 'numeric', month: 'long' }))}. <b>${usd(sessions.reduce((a, s) => a + s.cost, 0))}</b> spent, <b>${linked}</b> linked to your notes.`
-    : 'No sessions yet. Run Claude Code, then import new sessions.';
+    : 'No sessions yet. Run a harness and import its sessions.';
   $('#heatmap').hidden = !on('sessions.heatmap');
   drawHeatmap(st.byDay || []);
   drawSessions();
@@ -137,11 +137,11 @@ function drawSessions() {
     }), 200);
   }
   const inPrompts = on('sessions.search') && q.length >= 3 && hitsFor === q ? hits : {};
-  const rows = sessions.filter(s => (!p || s.project === p) && (!q || inPrompts[s.id] || `${s.title} ${s.project} ${s.start} ${s.model} ${(s.skills || []).join(' ')} ${s.task} ${(s.tasks || []).map(k => 'task:' + k).join(' ')}`.toLowerCase().includes(q)));
+  const rows = sessions.filter(s => (!p || s.project === p) && (!q || inPrompts[s.id] || `${s.title} ${s.project} ${s.start} ${s.model} ${s.harness} ${HARNESS[s.harness] || ''} ${(s.skills || []).join(' ')} ${s.task} ${(s.tasks || []).map(k => 'task:' + k).join(' ')}`.toLowerCase().includes(q)));
   if (!rows.length) { $('#sessions').innerHTML = '<tr><td class="dim">No sessions match. Clear the filter to see all.</td></tr>'; return; }
   const mcol = on('sessions.model'), tcol = on('sessions.task');
   $('#sessions').innerHTML = `<thead><tr><th>Start</th><th>Project</th><th>Title</th>${tcol ? `<th title="${esc(SHELP.task)}">Task</th>` : ''}${mcol ? '<th>Model</th>' : ''}<th class="num">Duration</th><th class="num">Cost</th><th class="num">Tools</th><th class="num">Notes</th></tr></thead><tbody>` +
-    rows.slice(0, rowLimit).map(s => `<tr data-id="${esc(s.id)}"><td>${esc(s.start)}</td><td>${esc(base(s.project))}</td><td>${esc(s.title)}${s.archived ? ' <span class="tag">archived</span>' : ''}${mcol ? skillTags(s.skills) : ''}${(inPrompts[s.id] || []).map(t => `<small class="snip">${esc(t)}</small>`).join('')}</td>${tcol ? `<td>${esc(s.task)}</td>` : ''}${mcol ? `<td>${esc(shortModel(s.model))}</td>` : ''}` +
+    rows.slice(0, rowLimit).map(s => `<tr data-id="${esc(s.id)}"><td>${esc(s.start)}</td><td>${esc(base(s.project))}</td><td>${esc(s.title)}${s.archived ? ' <span class="tag">archived</span>' : ''}${harnessTag(s.harness)}${mcol ? skillTags(s.skills) : ''}${(inPrompts[s.id] || []).map(t => `<small class="snip">${esc(t)}</small>`).join('')}</td>${tcol ? `<td>${esc(s.task)}</td>` : ''}${mcol ? `<td>${esc(shortModel(s.model))}</td>` : ''}` +
       `<td class="num">${dur(s.durationSec)}</td><td class="num">${usd(s.cost)}</td><td class="num">${s.tools}${s.errors ? ` <span class="err">${s.errors} failed</span>` : ''}</td><td class="num">${s.notes || ''}</td></tr>`).join('') +
     (rows.length > rowLimit ? `<tr><td colspan="9"><button class="btn link" id="more">Show the next ${Math.min(500, rows.length - rowLimit)} of ${rows.length - rowLimit} more sessions</button></td></tr>` : '') + '</tbody>';
   if ($('#more')) $('#more').onclick = e => { e.stopPropagation(); rowLimit += 500; drawSessions(); };
@@ -151,17 +151,21 @@ $('#q').oninput = $('#proj').onchange = () => { rowLimit = 200; drawSessions(); 
 // model ids without the "claude-" prefix; skills as tags, capped so a busy session stays one line
 const shortModel = m => (m || '').replace(/^claude-/, '');
 const skillTags = (sk = []) => (sk || []).slice(0, 3).map(k => ` <span class="tag">/${esc(k)}</span>`).join('') + ((sk || []).length > 3 ? ` <span class="tag">+${sk.length - 3}</span>` : '');
+// harnesses: Claude Code sessions carry no tag (they are the bulk); the others stand out
+const HARNESS = { claude: 'Claude Code', opencode: 'OpenCode', pi: 'pi' };
+const harnessTag = h => !h || h === 'claude' ? '' : ` <span class="tag harness" title="${esc(SHELP.harness)}">${esc(HARNESS[h] || h)}</span>`;
 
 // SHELP: hover text for the Session view, what each figure means and how it is worked out.
 // The Herdr mod has the same list (herdr/csviz/main.js); change both.
 const SHELP = {
-  project: 'The folder Claude Code ran in',
+  harness: 'The coding harness the session ran in: Claude Code, OpenCode or pi. Filter the list with its name, e.g. opencode',
+  project: 'The folder the harness ran in',
   start: 'When the first message of the session was written',
   duration: 'Time from the first message to the last, idle time included',
-  cost: 'Estimated API price: tokens of every turn, subagents included, times the model\'s price per million tokens. Models with no known price count as $0',
+  cost: 'Estimated API price: tokens of every turn, subagents included, times the model\'s price per million tokens. Models with no known price count the cost the harness reported (OpenCode, pi), or $0',
   tokens: 'Every token billed: input + output + cache writes + cache reads, subagents included',
   cache: 'Cache reads ÷ all input (new input + cache reads + cache writes). Cache reads cost about a tenth of new input, so higher is cheaper',
-  resume: 'Command that reopens this session in Claude Code, from its folder',
+  resume: 'Command that reopens this session in its harness, from its folder',
   context: 'Tokens sent to the model on each turn (input + cache reads + cache writes): how full the context window was. Main session only',
   costLine: 'Running total of the main session\'s turns. Subagent turns are left out, so it can end below the cost above',
   replay: 'Drag to rewind: the timeline and chart stop at that moment',
@@ -229,7 +233,7 @@ async function openSession(id) {
   const related = d.related.map(r => `<li><a href="#" data-sid="${esc(r.id)}">${esc(r.title)}</a> <small class="dim">${esc(r.start)}</small></li>`).join('') || '<li class="dim">None share a note</li>';
   const topics = (d.topics || []).map(t => `<span class="tag">${esc(t)}</span>`).join(' ') || '<span class="dim">None</span>';
   $('#session').innerHTML = `<h2>${esc(sm.title)}${sm.archived ? ' <span class="tag">archived</span>' : ''}</h2>
-    <p class="meta">${[tip(esc(sm.project), 'project'), tip(esc(sm.start), 'start'), tip(dur(sm.durationSec), 'duration'), tip(usd(sm.cost), 'cost'), tip(`${tok(sm.tokens)} tokens`, 'tokens'), tip(`${(sm.cacheHit * 100).toFixed(0)}% cache hits`, 'cache')].join('')}</p>
+    <p class="meta">${[tip(esc(HARNESS[sm.harness] || sm.harness || 'Claude Code'), 'harness'), tip(esc(sm.project), 'project'), tip(esc(sm.start), 'start'), tip(dur(sm.durationSec), 'duration'), tip(usd(sm.cost), 'cost'), tip(`${tok(sm.tokens)} tokens`, 'tokens'), tip(`${(sm.cacheHit * 100).toFixed(0)}% cache hits`, 'cache')].join('')}</p>
     <p class="resume"><code id="rcmd" title="${esc(SHELP.resume)}">${esc(d.resume)}</code><button class="btn" id="rcopy" title="Copy it to the clipboard, then paste it in a terminal">Copy resume command</button></p>
     ${on('session.context') ? contextChart(d.session.Turns || [], d.turnCost || []) : ''}
     ${on('session.replay') ? `<p class="replay"><label title="${esc(SHELP.replay)}">Replay <input type="range" id="rslider" min="0" max="1000" value="1000" aria-label="Replay the session up to a point in time"></label> <span id="rlabel" class="dim" title="${esc(SHELP.turns)}">Whole session</span></p>` : ''}
@@ -290,10 +294,10 @@ function drawLive(rows) {
   $('#live').innerHTML = `<h2>Live</h2><p class="dim">Sessions written to in the last 30 minutes, updated every 3 seconds.</p>
     <p><button class="btn" id="rebuild">Import and rebuild graph</button> <span class="dim">${fresh ? `${fresh} not in the Sessions list or graph yet.` : 'All of these are imported.'}</span></p>
     ${rows.map(r => `<div class="live${r.idleSec < 90 ? ' on' : ''}">
-      <p><b>${r.idleSec < 90 ? '<i class="pulse"></i>Working' : 'Idle ' + ago(r.idleSec)}</b> ${r.imported ? `<a href="#" data-sid="${esc(r.id)}">${esc(r.title)}</a>` : esc(r.title)} <small class="dim">${esc(base(r.project))}</small></p>
+      <p><b>${r.idleSec < 90 ? '<i class="pulse"></i>Working' : 'Idle ' + ago(r.idleSec)}</b> ${r.imported ? `<a href="#" data-sid="${esc(r.id)}">${esc(r.title)}</a>` : esc(r.title)}${harnessTag(r.harness)} <small class="dim">${esc(base(r.project))}</small></p>
       <p class="meta">${spans([usd(r.cost), `${tok(r.tokens)} tokens`, `${r.turns} turns`, `${r.tools} tool calls`, r.errors ? `<span class="err">${r.errors} failed</span>` : '', `started ${esc(r.start.slice(11))}`, `last write ${esc(r.active)}`, on('live.burn') ? burn(r) : ''])}</p>
       ${r.lastPrompt ? `<p class="lp">${esc(r.lastPrompt.slice(0, 300))}</p>` : ''}
-      ${r.lastTool ? `<p><code>${esc(r.lastTool.slice(0, 160))}</code></p>` : ''}</div>`).join('') || '<p class="dim">No session is running. Start Claude Code and it shows up here within a few seconds.</p>'}`;
+      ${r.lastTool ? `<p><code>${esc(r.lastTool.slice(0, 160))}</code></p>` : ''}</div>`).join('') || '<p class="dim">No session is running. Start a harness and it shows up here within a few seconds.</p>'}`;
   $('#rebuild').onclick = async () => {
     $('#rebuild').disabled = true; $('#rebuild').textContent = 'Importing…';
     try { await api('/api/refresh', { method: 'POST' }); await load(); show('graph'); }
@@ -587,6 +591,8 @@ function drawSettings(s) {
     <form id="sskip"><input name="p" value="${esc(s.ignore_skills.join(', '))}" placeholder="e.g. daily-brief, morning" aria-label="Hidden skills, separated by commas"><button class="btn">Save skills</button></form>
     <h3>Claude Code projects folder</h3>
     <form id="pset"><input name="p" value="${esc(s.projects)}" aria-label="Projects folder" ${dis}><button class="btn" ${dis}>Save folder</button></form>
+    <h3>Session stores</h3><p class="dim">Where each harness's sessions were found. Point one elsewhere or turn it off in config.toml or with <code>csviz set '{"pi":"off"}'</code>.</p>
+    <ul>${(s.harnesses || []).map(h => `<li><span>${esc(h.label)} <small class="dim">${esc(h.found ? h.path : h.set === 'off' ? '' : 'not found on this machine')}</small></span>${h.set === 'off' ? '<span class="tag">off</span>' : h.found ? '' : '<span class="tag">not found</span>'}</li>`).join('')}</ul>
     <h3>Open notes with</h3>${seg('viewer', 'Open notes with', [['obsidian', 'Obsidian'], ['system', 'System default app'], ['command', 'A command']])}
     <div ${s.viewer === 'command' ? '' : 'hidden'}><p class="dim">{path} is replaced by the note's full path. $VARIABLES are expanded; no shell runs.</p>
     <form id="vcmd"><input name="p" value="${esc(s.viewer_cmd)}" placeholder="code {path}" aria-label="Viewer command"><button class="btn">Save command</button></form>

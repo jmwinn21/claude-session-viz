@@ -16,6 +16,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"csviz/internal/harness"
 	"csviz/internal/link"
 	"csviz/internal/model"
 	"csviz/internal/parse"
@@ -130,7 +131,7 @@ func (u *ui) reload() {
 		r := &s.Rows[i]
 		start := r.S.Start.Local().Format("2006-01-02 15:04")
 		task, ids := s.Task(r.S.ID)
-		if q != "" && !inPrompts[r.S.ID] && !strings.Contains(strings.ToLower(r.S.Title+" "+r.S.Project+" "+start+" "+r.MainModel()+" "+strings.Join(r.S.Skills, " ")+" "+task+" task:"+strings.Join(ids, " task:")), q) {
+		if q != "" && !inPrompts[r.S.ID] && !strings.Contains(strings.ToLower(r.S.Title+" "+r.S.Project+" "+start+" "+r.MainModel()+" "+harness.Of(r.S)+" "+harness.Label(r.S)+" "+strings.Join(r.S.Skills, " ")+" "+task+" task:"+strings.Join(ids, " task:")), q) {
 			continue
 		}
 		u.rows = append(u.rows, r)
@@ -205,7 +206,7 @@ func (u *ui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return u, nil
 	case resumed:
-		u.status = "back from claude --resume"
+		u.status = "back from the resumed session"
 		if msg.err != nil {
 			u.status = "resume failed: " + msg.err.Error()
 		}
@@ -298,7 +299,8 @@ func (u *ui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if !ok {
 				return u, nil
 			}
-			c := exec.Command("claude", "--resume", r.S.ID)
+			name, args := harness.ResumeArgs(r.S)
+			c := exec.Command(name, args...)
 			c.Dir = r.S.Project
 			return u, tea.ExecProcess(c, func(err error) tea.Msg { return resumed{err} })
 		case k == "esc" && u.tab == 1:
@@ -350,7 +352,7 @@ func (u *ui) View() string {
 			body = heatmap(snap) + body
 		}
 	}
-	help := "tab: switch  /: filter (3+ letters search prompts too)  F/T: from/to date  D: quick ranges  x: clear filters  enter: open  esc: back  1-9: open note  R: resume in claude  r: refresh  q: quit"
+	help := "tab: switch  /: filter (3+ letters search prompts too)  F/T: from/to date  D: quick ranges  x: clear filters  enter: open  esc: back  1-9: open note  R: resume in its harness  r: refresh  q: quit"
 	return lipgloss.JoinHorizontal(lipgloss.Top, tabs...) + "\n" + body + "\n" + dimT.Render(u.status+"   "+help)
 }
 
@@ -388,8 +390,8 @@ func (u *ui) renderSession(s *model.Snap) string {
 	}
 	u.notes = s.Links[u.curID].All()
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s\n%s\n\n", boldT.Render(r.S.Title), dimT.Render(fmt.Sprintf("%s   %s   %s   $%.2f   %s tokens   %.0f%% cache hits",
-		r.S.Project, r.S.Start.Local().Format("2006-01-02 15:04"), fmtDur(r.Duration), r.Cost, fmtTok(r.Usage.Total()), r.CacheHit*100)))
+	fmt.Fprintf(&b, "%s\n%s\n\n", boldT.Render(r.S.Title), dimT.Render(fmt.Sprintf("%s   %s   %s   %s   $%.2f   %s tokens   %.0f%% cache hits",
+		harness.Label(r.S), r.S.Project, r.S.Start.Local().Format("2006-01-02 15:04"), fmtDur(r.Duration), r.Cost, fmtTok(r.Usage.Total()), r.CacheHit*100)))
 	if tr := s.Tasks[u.curID]; s.Shows("sessions.task") {
 		if tr.Primary == "" {
 			b.WriteString(boldT.Render("Task") + dimT.Render(" none matched") + "\n")

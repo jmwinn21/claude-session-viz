@@ -46,6 +46,27 @@ func TestPromptCosts(t *testing.T) {
 	}
 }
 
+// A model missing from the price table costs what the harness reported (OpenCode, pi); with
+// neither price nor reported cost it is unpriced.
+func TestHarnessReportedCost(t *testing.T) {
+	prices := map[string]config.Price{"a": {Output: 1}}
+	ss := []*parse.Session{{Turns: []parse.Turn{
+		{Model: "a", Usage: parse.Usage{Output: 1e6}},                       // priced: $1
+		{Model: "b", Usage: parse.Usage{Output: 1e6}, Cost: 0.25},          // unpriced, reported: $0.25
+		{Model: "c", Usage: parse.Usage{Output: 1e6}},                      // unpriced, nothing reported
+	}}}
+	rows := Rows(ss, prices)
+	if rows[0].Cost != 1.25 {
+		t.Errorf("cost = %v, want 1.25", rows[0].Cost)
+	}
+	if len(rows[0].Unpriced) != 1 || rows[0].Unpriced[0] != "c" {
+		t.Errorf("unpriced = %v, want [c]", rows[0].Unpriced)
+	}
+	if rows[0].MainModel() != "a" {
+		t.Errorf("main model = %q, want a", rows[0].MainModel())
+	}
+}
+
 // Skill candidates need 3 prompts with the same opening in 2 sessions; failures group by command.
 func TestRepeatsAndFailures(t *testing.T) {
 	p := func(s string) parse.Prompt { return parse.Prompt{Text: s} }
