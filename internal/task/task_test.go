@@ -136,3 +136,41 @@ func TestCoverageCountsPrimaryTypes(t *testing.T) {
 		t.Fatalf("every type is listed, used or not: %+v", st)
 	}
 }
+
+// A hand-picked type wins over the score and keeps what the score said; Save refuses a broken
+// set without touching the file, keeps the old file as .bak, and a deleted type's override drops.
+func TestOverrideAndSave(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "tasks.toml")
+	os.WriteFile(p, []byte(garden), 0o644)
+	set, _ := Load(p)
+	s := &parse.Session{ID: "s1", Title: "Hose for the beds"}
+	if r := set.Classify(s); r.Primary != "watering" || r.ByHand {
+		t.Fatalf("before = %+v", r)
+	}
+	if err := Save(p, set.Types, map[string]string{"s1": "nope"}); err == nil {
+		t.Fatal("an override to a missing type was saved")
+	}
+	if err := Save(p, append(slices.Clone(set.Types), Type{ID: "Bad Id"}), nil); err == nil {
+		t.Fatal("a bad id was saved")
+	}
+	if b, _ := os.ReadFile(p); string(b) != garden {
+		t.Fatal("a refused save changed the file")
+	}
+	if err := Save(p, set.Types, map[string]string{"s1": "tomatoes"}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(p + ".bak"); string(b) != garden {
+		t.Fatal("no backup of the previous file")
+	}
+	set, err := Load(p)
+	if r := set.Classify(s); err != nil || r.Primary != "tomatoes" || r.Auto != "watering" || !r.ByHand {
+		t.Fatalf("after = %+v %v", r, err)
+	}
+	if err := Save(p, set.Types[:2], nil); err != nil { // watering deleted, no overrides
+		t.Fatal(err)
+	}
+	os.WriteFile(p, []byte(strings.Replace(garden, `id = "watering"`, `id = "watering2"`, 1)+"\n[overrides]\ns1 = \"watering\"\n"), 0o644)
+	if set, err = Load(p); err != nil || len(set.Overrides) != 0 {
+		t.Fatalf("override to a gone type kept: %v %v", set.Overrides, err)
+	}
+}

@@ -183,6 +183,17 @@ the title 2 and an `alt` word in the first 3 prompts 1. The type with the highes
 the score is 2 or more. Ties go to the type listed first. Other types that reached 2 show as "Also".
 csviz reads the file again on every import. A file it cannot read gives a warning and the defaults.
 
+A session the rules get wrong can be set by hand. Its type is then "set by hand" and the Session
+view still shows what the rules found. The `[overrides]` table holds these, session id = type id:
+
+```toml
+[overrides]
+"5f0c2b1e-…" = "debug"
+```
+
+An override naming a type that no longer exists is ignored. When csviz saves the file, it keeps the
+previous version as `tasks.toml.bak`; comments in the file are not kept.
+
 ### Hiding sessions from a skill
 
 Sessions that ran a listed skill or slash command (for example a scheduled `/daily-brief`) are left

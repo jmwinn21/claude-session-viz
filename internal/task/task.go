@@ -4,10 +4,13 @@
 package task
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -21,18 +24,24 @@ import (
 // the title and first prompts. Certified marks a type you reviewed; csviz's defaults are drafts.
 type Type struct {
 	ID        string   `toml:"id" json:"id"`
-	Label     string   `toml:"label" json:"label"`
-	Alt       []string `toml:"alt" json:"alt"`
-	Broader   string   `toml:"broader" json:"broader"`
-	Skills    []string `toml:"skills" json:"skills"`
-	Projects  []string `toml:"projects" json:"projects"`
-	Certified bool     `toml:"certified" json:"certified"`
+	Label     string   `toml:"label,omitempty" json:"label"`
+	Alt       []string `toml:"alt,omitempty" json:"alt"`
+	Broader   string   `toml:"broader,omitempty" json:"broader"`
+	Skills    []string `toml:"skills,omitempty" json:"skills"`
+	Projects  []string `toml:"projects,omitempty" json:"projects"`
+	Certified bool     `toml:"certified,omitempty" json:"certified"`
 }
 
+// Set is the ontology plus Overrides: a session id mapped to the type someone picked by hand,
+// which wins over Classify.
 type Set struct {
-	Types []Type `toml:"type"`
-	at    map[string]int
+	Types     []Type            `toml:"type"`
+	Overrides map[string]string `toml:"overrides,omitempty"`
+	at        map[string]int
 }
+
+// validID keeps ids usable in a task:<id> filter.
+var validID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,39}$`)
 
 // Evidence weights. A type needs minScore, so one word deep in a prompt is not enough.
 const (
@@ -70,7 +79,59 @@ func Load(path string) (*Set, error) {
 	if err != nil {
 		return Default(), fmt.Errorf("tasks %s: %w", path, err)
 	}
+	for id, t := range f.Overrides { // a hand-picked type that was deleted since is dropped
+		if _, ok := s.at[t]; ok {
+			s.Override(id, t)
+		}
+	}
 	return s, nil
+}
+
+// Save checks the types and writes them, with the overrides, to path; the previous file is kept
+// as path.bak. Nothing is written when a check fails.
+func Save(path string, ts []Type, overrides map[string]string) error {
+	s, err := build(ts)
+	if err != nil {
+		return err
+	}
+	for i, t := range ts {
+		if !validID.MatchString(t.ID) {
+			return fmt.Errorf("type %d: id %q must be lower-case letters, digits, - or _", i+1, t.ID)
+		}
+	}
+	for id, t := range overrides {
+		if _, ok := s.at[t]; !ok {
+			return fmt.Errorf("session %s is set to type %q, which is not listed", id, t)
+		}
+	}
+	s.Overrides = overrides
+	if old, err := os.ReadFile(path); err == nil {
+		if err := os.WriteFile(path+".bak", old, 0o644); err != nil {
+			return err
+		}
+	}
+	var b bytes.Buffer
+	b.WriteString("# csviz task types (README: Task types). Saved by csviz; the previous version is tasks.toml.bak.\n\n")
+	if err := toml.NewEncoder(&b).Encode(s); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b.Bytes(), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// Override sets session id's type by hand; "" goes back to Classify.
+func (s *Set) Override(id, typ string) {
+	if typ == "" {
+		delete(s.Overrides, id)
+		return
+	}
+	if s.Overrides == nil {
+		s.Overrides = map[string]string{}
+	}
+	s.Overrides[id] = typ
 }
 
 func build(ts []Type) (*Set, error) {
@@ -105,9 +166,21 @@ type Result struct {
 	Primary string   `json:"primary"`
 	Also    []string `json:"also"`
 	Why     []string `json:"why"`
+	// Auto is what Classify found when Primary was picked by hand (Overrides); "" otherwise.
+	Auto   string `json:"auto,omitempty"`
+	ByHand bool   `json:"byHand,omitempty"`
 }
 
+// Classify gives the session's type: the hand-picked one when there is one, else the best score.
 func (s *Set) Classify(sess *parse.Session) Result {
+	r := s.score(sess)
+	if t, ok := s.Overrides[sess.ID]; ok {
+		return Result{Primary: t, Why: []string{"set by hand"}, Auto: r.Primary, ByHand: true}
+	}
+	return r
+}
+
+func (s *Set) score(sess *parse.Session) Result {
 	title := link.Phrases(sess.Title)
 	var sb strings.Builder
 	for _, p := range sess.Prompts[:min(prompts, len(sess.Prompts))] {
