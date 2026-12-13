@@ -30,6 +30,8 @@ type Config struct {
 	// location (used when it exists), "off" leaves the harness out, any other value is the path.
 	OpenCode string `toml:"opencode"`
 	Pi       string `toml:"pi"`
+	// Token guards `csviz serve` when it listens on an address others can reach; "" is open.
+	Token string `toml:"token"`
 	Theme    string `toml:"theme"`   // system (default), light or dark
 	Palette  string `toml:"palette"` // csviz (default) or omatic
 	Font     string `toml:"font"`    // csviz (default), system, mono, or an installed font's name

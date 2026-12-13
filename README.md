@@ -72,10 +72,10 @@ attaches the Linux desktop, Linux static and two Windows binaries to a GitHub re
 csviz                       # terminal UI
 csviz app                   # desktop window (needs the `make app` build)
 csviz serve                 # browser view at http://127.0.0.1:8765
-csviz serve --addr :9000    # another port; anything but 127.0.0.1 exposes your sessions to the network
+csviz serve --addr :9000    # another port; on anything but 127.0.0.1 it warns unless `token` is set
 csviz vault [list|add|rm]   # linked Obsidian vaults, see below
 csviz json /api/sessions    # print API data as JSON, for scripts
-csviz set '{"theme":"dark"}'  # change settings (keys: theme, palette, font, vaults, ignore_skills, projects, opencode, pi, viewer, viewer_cmd, debug, hide)
+csviz set '{"theme":"dark"}'  # change settings (keys: theme, palette, font, vaults, ignore_skills, projects, opencode, pi, token, viewer, viewer_cmd, debug, hide)
 csviz open NOTE_ID          # open a note (id from /api/session or /api/graph) with your viewer
 csviz digest                # write a note of the last 7 days' sessions into <first vault>/csviz/
 ```
@@ -259,6 +259,28 @@ you change a filter.
 `from=` and `to=` (`2026-01-31`, inclusive), e.g. `csviz json '/api/stats?from=2026-11-01'`.
 Several paths print one JSON array. `/api/live` and `/api/log` alone skip the import.
 
+## csviz on your phone
+
+`csviz serve` is the client-server half: the browser (and a phone) is the client. The safe way to
+reach it from your phone is your Tailnet, which also gives the HTTPS an installable app needs:
+
+```sh
+csviz serve                                                    # keep it on 127.0.0.1:8765
+tailscale serve --bg --https=443 http://127.0.0.1:8765         # https://<host>.<tailnet>.ts.net
+```
+
+On the phone (Tailscale installed and on), open `https://<host>.<tailnet>.ts.net` — the startup
+message prints the exact name — and use "Add to Home Screen". Only your Tailnet can reach it;
+`tailscale serve --reset` takes it down. Without Tailscale, `csviz serve --addr 0.0.0.0:8765`
+works on a trusted LAN, but set a token first, and serve again to apply it:
+
+```sh
+csviz set '{"token":"a-long-random-string"}'
+```
+
+Then open `http://<machine>:8765/?token=a-long-random-string` once; a cookie keeps you in.
+Scripts pass `Authorization: Bearer a-long-random-string`.
+
 ## Configure
 
 `~/.config/csviz/config.toml` (macOS: `~/Library/Application Support/csviz/`, Windows: `%AppData%\csviz\`):
@@ -267,6 +289,7 @@ Several paths print one JSON array. `/api/live` and `/api/log` alone skip the im
 projects = "~/.claude/projects"            # default; the Claude Code projects folder
 opencode = ""                              # "" auto-detects ~/.local/share/opencode/opencode.db; "off" or a path
 pi       = ""                              # "" auto-detects ~/.pi/agent/sessions; "off" or a path
+token    = ""                              # require this token for `csviz serve`; see "csviz on your phone"
 vaults   = ["~/notes", "~/work-vault"]
 theme    = "system"                        # system, light or dark (desktop, browser, Herdr mod)
 palette  = "csviz"                         # csviz or omatic

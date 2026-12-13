@@ -111,6 +111,15 @@ func saveSettings(m *model.Model, body map[string]json.RawMessage) error {
 				v = config.Contract(config.Expand(v))
 			}
 			set[key] = v
+		case "token": // guards csviz serve on an open address; applies on the next serve start
+			var v string
+			if json.Unmarshal(raw, &v) != nil {
+				return fmt.Errorf("token must be a string")
+			}
+			if v = strings.TrimSpace(v); v != "" && (len(v) < 8 || len(v) > 128 || strings.ContainsAny(v, "\"' \t\n")) {
+				return fmt.Errorf("token must be 8–128 characters with no spaces or quotes")
+			}
+			set[key] = v
 		case "vaults":
 			var vs []string
 			if json.Unmarshal(raw, &vs) != nil {

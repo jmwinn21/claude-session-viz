@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -29,6 +31,21 @@ func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
 func die(format string, a ...any) {
 	fmt.Fprintf(os.Stderr, "csviz: "+format+"\n", a...)
 	os.Exit(1)
+}
+
+// tailName is this machine's Tailscale name for the serve hint, or a placeholder when unknown.
+func tailName() string {
+	out, err := exec.Command("tailscale", "status", "--json").Output()
+	if err != nil {
+		return "<host>.<tailnet>.ts.net"
+	}
+	var st struct {
+		Self struct{ DNSName string }
+	}
+	if json.Unmarshal(out, &st) != nil || st.Self.DNSName == "" {
+		return "<host>.<tailnet>.ts.net"
+	}
+	return strings.TrimSuffix(st.Self.DNSName, ".")
 }
 
 // defaultCmd runs when no command is given; the Windows csviz-app.exe sets it to "app" at build time.
@@ -131,8 +148,16 @@ func main() {
 	case "digest":
 		err = digest(m, cfg.Vaults, *days, *out)
 	case "serve":
+		host, _, _ := net.SplitHostPort(*addr)
+		loopback := host == "" || host == "127.0.0.1" || host == "::1" || host == "localhost"
 		fmt.Printf("csviz on http://%s\n", *addr)
-		err = http.ListenAndServe(*addr, web.Handler(m))
+		if loopback {
+			fmt.Println("phone or another machine: tailscale serve --bg --https=443 http://" + *addr + "\n" +
+				"then open https://" + tailName() + " there (see README, \"csviz on your phone\")")
+		} else if cfg.Token == "" {
+			fmt.Println("warning: no token set (config.toml `token`): anyone who can reach this address can read your sessions")
+		}
+		err = http.ListenAndServe(*addr, web.Protect(web.Handler(m), cfg.Token))
 	default:
 		fs.Usage()
 		os.Exit(2)

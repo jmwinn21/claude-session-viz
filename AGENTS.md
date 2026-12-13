@@ -37,7 +37,7 @@ Try changes against a scratch archive so the real one is untouched:
 | `internal/diag` | Diagnostic logs by category (`debug` in config.toml) to `csviz.log` next to the archive; never stderr, the TUI owns it |
 | `internal/osopen` | Opens URIs, and notes with the viewer from Settings (`Note`): Obsidian, system app or a `{path}` command, no shell |
 | `internal/tui` | Bubble Tea UI |
-| `internal/web` | HTTP API (`/api/*`) plus the embedded browser/desktop UI in `assets/`. `settings.go` validates and saves Settings (`GET`/`POST /api/settings`). `features.go` lists every view and section Settings can hide (`hide` in config.toml); a new one gets an id there and an `on(id)` / `Shows(id)` check in every front end |
+| `internal/web` | HTTP API (`/api/*`) plus the embedded browser/desktop UI in `assets/`. `settings.go` validates and saves Settings (`GET`/`POST /api/settings`). `features.go` lists every view and section Settings can hide (`hide` in config.toml); a new one gets an id there and an `on(id)` / `Shows(id)` check in every front end. `auth.go` (`Protect`) gates `csviz serve` with the config `token`; `csviz json` stays unguarded |
 | `herdr/csviz` | Herdr mod (JS, GPUI elements, no DOM). Reads data with `csviz json /api/...` and saves settings with `csviz set JSON` |
 | `herdr/graph_test.go` | Render-cost check for the mod: runs `testdata/graphcheck` (a made-up graph) through `herdr-app check` |
 
