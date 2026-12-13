@@ -55,7 +55,7 @@ const SHELP = {
   related: 'Topic match: the note’s title, an alias or its tags appear in the session title or first 20 prompts. Title or alias scores 3, each tag 1; 3 or more links it. A guess, not proof',
   topics: 'Tags (#) and folders (/) of the linked notes',
   relatedSessions: 'Other sessions linked to the same notes, most shared notes first',
-  task: 'Task type from tasks.toml: a skill it ran scores 3, its project 2, a type\'s word in the title 2, in the first 3 prompts 1. The highest score of 2 or more wins; filter with task:<id>',
+  task: 'Task type from tasks.toml: a skill it ran scores 3, its project 2, a type\'s word in the title 2, in the first 3 prompts 1. The highest score of 2 or more wins; a type set by hand wins over all of it. Filter with task:<id>',
 };
 const tipped = (id, key, text) => div().id(id).tooltip(SHELP[key]).child(text);
 

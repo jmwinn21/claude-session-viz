@@ -150,7 +150,8 @@ func Handler(m *model.Model) http.Handler {
 		for _, a := range tr.Also {
 			also = append(also, s.TaskSet.Label(a))
 		}
-		task := map[string]any{"label": s.TaskSet.Label(tr.Primary), "why": tr.Why, "also": also}
+		task := map[string]any{"primary": tr.Primary, "label": s.TaskSet.Label(tr.Primary), "why": tr.Why, "also": also,
+			"byHand": tr.ByHand, "auto": s.TaskSet.Label(tr.Auto), "autoWhy": tr.AutoWhy, "types": s.TaskSet.Types}
 		name, args := harness.ResumeArgs(row.S)
 		writeJSON(w, map[string]any{"session": row.S, "summary": sum(s, row), "task": task, "notes": notes, "topics": s.Topics(id), "related": related, "resume": resume(row),
 			"resumeArgv": append([]string{name}, args...),

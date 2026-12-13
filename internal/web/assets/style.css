@@ -291,6 +291,22 @@ table.cmp th { text-align: left; } table.cmp td { font-variant-numeric: tabular-
 .feats fieldset { border: 1px solid var(--rule); border-radius: 8px; padding: 6px 12px 10px; margin: 0; }
 .feats legend { font-weight: 600; padding: 0 4px; }
 .feats label { display: block; margin: 4px 0; }
+/* task types: one fieldset per type in Settings, and the picker in the Session view */
+#ttypes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; } /* minmax: the one-line summaries must not widen the page */
+.ttype { background: var(--sheet); border-radius: 8px; }
+.ttype summary { cursor: pointer; padding: 8px 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ttype[open] summary { white-space: normal; }
+.tbody { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 10px; padding: 0 12px 10px; }
+.tbody label { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.tbody .wide { grid-column: 1 / -1; }
+.tbody input:not([type]) { width: 100%; }
+.trow { display: flex; justify-content: space-between; align-items: center; margin: 4px 0 0 !important; }
+.trow label { flex-direction: row; align-items: center; gap: 6px; }
+.tform label { display: flex; flex-direction: column; gap: 2px; margin: 6px 0; font-size: 13px; }
+.tform input, .tform select { width: 100%; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chips .tag { cursor: pointer; border: 0; font: inherit; }
+@media (max-width: 860px) { .tbody { grid-template-columns: minmax(0, 1fr); } }
 
 /* keyboard focus on SVG cells; heatmap and hours scale; loading; press feedback (Settings: ui.press) */
 rect[tabindex]:focus-visible { outline: none; stroke: var(--accent); stroke-width: 2; }

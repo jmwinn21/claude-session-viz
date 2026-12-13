@@ -193,7 +193,7 @@ const SHELP = {
   related: 'Topic match: the note’s title, an alias or its tags appear in the session title or first 20 prompts. Title or alias scores 3, each tag 1; 3 or more links it. A guess, not proof',
   topics: 'Tags (#) and folders (/) of the linked notes',
   relatedSessions: 'Other sessions linked to the same notes, most shared notes first',
-  task: 'Task type from tasks.toml: a skill it ran scores 3, its project 2, a type\'s word in the title 2, in the first 3 prompts 1. The highest score of 2 or more wins; filter with task:<id>',
+  task: 'Task type from tasks.toml: a skill it ran scores 3, its project 2, a type\'s word in the title 2, in the first 3 prompts 1. The highest score of 2 or more wins; a type set by hand wins over all of it. Filter with task:<id>',
 };
 const tip = (text, key) => `<span title="${esc(SHELP[key])}">${text}</span>`;
 
@@ -237,6 +237,23 @@ function replay(d, v) {
   $('#rlabel').textContent = v < 1000 ? `${new Date(T).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ${n} turns, ${usd(cost)} so far` : 'Whole session';
 }
 
+// taskBox: the session's task type, why it got it, and a picker to set it by hand. The word chips
+// are title words no type lists yet; added to the picked type, the rules find similar sessions.
+const STOP = new Set('this that with from into have what when where which your about there their them then than they will would should could some also just like make made need want'.split(' '));
+function taskBox(d, id) {
+  const t = d.task, why = (t.why || []).length;
+  const known = new Set((t.types || []).flatMap(x => x.alt || []));
+  const chips = [...new Set((d.summary.title || '').toLowerCase().split(/[^\p{L}\p{N}-]+/u))].filter(w => w.length > 3 && !STOP.has(w) && !known.has(w)).slice(0, 6);
+  return `<h3 title="${esc(SHELP.task)}">Task</h3><p>${why ? `${esc(t.label)} <small class="dim">${t.why.map(esc).join(', ')}</small>` : '<span class="dim">No task type matched</span>'}` +
+    (t.byHand ? `<br><small class="dim">The rules said: ${t.auto ? `${esc(t.auto)} (${(t.autoWhy || []).map(esc).join(', ')})` : 'no type'}</small>` : '') +
+    ((t.also || []).length ? `<br><small class="dim">Also: ${t.also.map(esc).join(', ')}</small>` : '') + `</p>
+    <form id="tform" class="tform"><label>Type <select id="tpick" aria-label="Task type for this session"><option value="">By the rules</option>${(t.types || []).map(x =>
+      `<option value="${esc(x.id)}" ${t.byHand && x.id === t.primary ? 'selected' : ''}>${esc(x.label || x.id)}</option>`).join('')}</select></label>
+    <label>Words that should have matched <input id="twords" placeholder="e.g. traceback, flaky" aria-label="Words to add to the picked type"></label>
+    ${chips.length ? `<p class="chips">${chips.map(w => `<button type="button" class="tag" data-word="${esc(w)}" title="Add to the words">+ ${esc(w)}</button>`).join(' ')}</p>` : ''}
+    <button class="btn">Save type</button> <small id="tmsg" class="dim" role="status"></small></form>`;
+}
+
 async function openSession(id) {
   const d = await api('/api/session?id=' + encodeURIComponent(id));
   const sm = d.summary;
@@ -249,8 +266,18 @@ async function openSession(id) {
     ${on('session.context') ? contextChart(d.session.Turns || [], d.turnCost || []) : ''}
     ${on('session.replay') ? `<p class="replay"><label title="${esc(SHELP.replay)}">Replay <input type="range" id="rslider" min="0" max="1000" value="1000" aria-label="Replay the session up to a point in time"></label> <span id="rlabel" class="dim" title="${esc(SHELP.turns)}">Whole session</span></p>` : ''}
     <div class="cols"><div><label title="${esc(SHELP.tools)}"><input type="checkbox" id="showtools"> Show tool calls (${(d.session.Tools || []).length})</label>${timeline(d.session, d.promptCost)}</div>
-    <aside>${on('sessions.task') ? `<h3 title="${esc(SHELP.task)}">Task</h3><p>${(d.task.why || []).length ? `${esc(d.task.label)} <small class="dim">${(d.task.why || []).map(esc).join(', ')}</small>${(d.task.also || []).length ? `<br><small class="dim">Also: ${(d.task.also || []).map(esc).join(', ')}</small>` : ''}` : '<span class="dim">No task type matched</span>'}</p>` : ''}<h3 title="${esc(SHELP.notes)}">Vault notes</h3><ul>${notes}</ul>${on('session.related') ? `<h3 title="${esc(SHELP.topics)}">Topics</h3><p>${topics}</p><h3 title="${esc(SHELP.relatedSessions)}">Related sessions</h3><ul>${related}</ul>` : ''}</aside></div>`;
+    <aside>${on('sessions.task') ? taskBox(d, id) : ''}<h3 title="${esc(SHELP.notes)}">Vault notes</h3><ul>${notes}</ul>${on('session.related') ? `<h3 title="${esc(SHELP.topics)}">Topics</h3><p>${topics}</p><h3 title="${esc(SHELP.relatedSessions)}">Related sessions</h3><ul>${related}</ul>` : ''}</aside></div>`;
   if ($('#rslider')) $('#rslider').oninput = e => replay(d, +e.target.value);
+  if ($('#tform')) {
+    $('#tform').onclick = e => { const w = e.target.closest('[data-word]'); if (w) { const i = $('#twords'); i.value = [i.value, w.dataset.word].filter(Boolean).join(', '); w.remove(); } };
+    $('#tform').onsubmit = async e => {
+      e.preventDefault();
+      const type = $('#tpick').value, add_words = type ? $('#twords').value.split(',') : [];
+      $('#tmsg').textContent = 'Saving…';
+      try { await api('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ task_override: { session: id, type, add_words } }) }); await load(); openSession(id); api('/api/settings').then(drawSettings); }
+      catch (err) { $('#tmsg').textContent = 'Not saved: ' + err.message; }
+    };
+  }
   $('#rcopy').onclick = () => copy(d.resume, $('#rcopy'));
   $('#showtools').onchange = e => $('#session').classList.toggle('tools', e.target.checked);
   $('#session').classList.remove('tools');
@@ -607,6 +634,11 @@ function drawSettings(s) {
     <form id="pset"><input name="p" value="${esc(s.projects)}" aria-label="Projects folder" ${dis}><button class="btn" ${dis}>Save folder</button></form>
     <h3>Session stores</h3><p class="dim">Where each harness's sessions were found. Point one elsewhere or turn it off in config.toml or with <code>csviz set '{"pi":"off"}'</code>.</p>
     <ul>${(s.harnesses || []).map(h => `<li><span>${esc(h.label)} <small class="dim">${esc(h.found ? h.path : h.set === 'off' ? '' : 'not found on this machine')}</small></span>${h.set === 'off' ? '<span class="tag">off</span>' : h.found ? '' : '<span class="tag">not found</span>'}</li>`).join('')}</ul>
+    <h3>Task types</h3><p class="dim">From <code>${esc(s.taskFile)}</code>${s.taskOverrides ? `; ${s.taskOverrides} session${s.taskOverrides === 1 ? '' : 's'} set by hand` : ''}. A skill scores 3, a project 2, a word in the title 2, in the first 3 prompts 1; 2 wins. Separate words with commas. Saving keeps the old file as tasks.toml.bak.</p>
+    ${s.taskError ? `<p class="err">${esc(s.taskError)}</p>` : ''}
+    <datalist id="tids">${(s.taskTypes || []).map(t => `<option value="${esc(t.id)}">`).join('')}</datalist>
+    <div id="ttypes">${(s.taskTypes || []).map(ttypeRow).join('')}</div>
+    <p><button class="btn" type="button" id="tadd">Add a type</button> <button class="btn" type="button" id="tsave">Save task types</button> <small id="tsmsg" class="dim" role="status"></small></p>
     <h3>Other machines</h3><p class="dim">Peers are other csviz servers whose sessions merge into every view, tagged with their machine. Set with <code>csviz set '{"peers":["https://host.tailnet.ts.net"]}'</code>; every peer shares the one token.</p>
     ${(s.peers || []).length ? `<ul>${s.peers.map(p => `<li><span>${esc(p)}</span></li>`).join('')}</ul>` : '<p class="dim">No peers; this server shows only its own sessions.</p>'}
     <p><label><input type="checkbox" id="share" ${s.share ? 'checked' : ''}> Share this machine's sessions with peers</label> <small class="dim">Off by default; leave it off on a work machine. Needs a token.</small></p>
@@ -701,18 +733,43 @@ async function drawLog() {
   catch (e) { box.textContent = 'Could not read the log: ' + e.message; }
 }
 
-function saveSetting(body) {
-  const heavy = body.vaults || body.projects || body.ignore_skills;
-  $('#smsg').textContent = heavy ? 'Saving and re-reading your notes…' : '';
+// ttypeRow is one task type in Settings; data-orig remembers its id so a rename can carry the
+// sessions set to it by hand.
+function ttypeRow(t = {}) {
+  const f = (k, l, v, cls = '') => `<label class="${cls}">${l} <input data-k="${k}" value="${esc(v || '')}" ${k === 'broader' ? 'list="tids"' : ''}></label>`;
+  const sum = [...(t.skills || []).map(k => '/' + k), ...(t.projects || []), ...(t.alt || [])].join(', ');
+  return `<details class="ttype" data-orig="${esc(t.id || '')}" ${t.id ? '' : 'open'}><summary><b>${esc(t.label || t.id || 'New type')}</b>${t.broader ? ` <small class="dim">in ${esc(t.broader)}</small>` : ''}${t.certified ? '' : ' <span class="tag">draft</span>'} <small class="dim">${esc(sum)}</small></summary><div class="tbody">
+    ${f('id', 'Id', t.id)}${f('label', 'Label', t.label)}${f('broader', 'Broader', t.broader)}
+    ${f('alt', 'Words', (t.alt || []).join(', '), 'wide')}${f('skills', 'Skills', (t.skills || []).join(', '), 'wide')}${f('projects', 'Projects', (t.projects || []).join(', '), 'wide')}
+    <p class="wide trow"><label><input type="checkbox" data-k="certified" ${t.certified ? 'checked' : ''}> Certified</label><button class="btn link" type="button" data-tdel>Delete this type</button></p></div></details>`;
+}
+function readTypes() {
+  const list = s => s.split(',').map(x => x.trim()).filter(Boolean), renames = {};
+  const types = [...document.querySelectorAll('#ttypes .ttype')].map(f => {
+    const v = k => f.querySelector(`[data-k="${k}"]`);
+    const t = { id: v('id').value.trim(), label: v('label').value.trim(), broader: v('broader').value.trim(), alt: list(v('alt').value), skills: list(v('skills').value), projects: list(v('projects').value), certified: v('certified').checked };
+    if (f.dataset.orig && f.dataset.orig !== t.id) renames[f.dataset.orig] = t.id;
+    return t;
+  });
+  return { types, renames };
+}
+
+// saveSetting posts settings; msg is where the outcome shows (the task editor has its own, by its button)
+function saveSetting(body, msg = '#smsg') {
+  const heavy = body.vaults || body.projects || body.ignore_skills || body.task_types;
+  $(msg).textContent = heavy ? 'Saving and re-reading your notes…' : '';
   return api('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-    .then(async s => { drawSettings(s); if (heavy) { await load(); $('#smsg').textContent = 'Saved. Sessions and links are up to date.'; } })
-    .catch(e => ($('#smsg').textContent = 'Not saved: ' + e.message));
+    .then(async s => { drawSettings(s); if (heavy) { await load(); $(msg).textContent = 'Saved. Sessions and links are up to date.'; } })
+    .catch(e => ($(msg).textContent = 'Not saved: ' + e.message));
 }
 $('#settings').onclick = e => {
   const b = e.target.closest('[data-set]'), rm = e.target.closest('[data-rm]'), vc = e.target.closest('[data-vcmd]');
   if (b) saveSetting({ [b.dataset.set]: b.dataset.val });
   if (vc) saveSetting({ viewer_cmd: vc.dataset.vcmd });
   if (rm) saveSetting({ vaults: prefs.vaults.map(v => v.path).filter(p => p !== rm.dataset.rm) });
+  if (e.target.id === 'tadd') { $('#ttypes').insertAdjacentHTML('beforeend', ttypeRow()); $('#ttypes .ttype:last-child [data-k="id"]').focus(); }
+  if (e.target.closest('[data-tdel]')) e.target.closest('.ttype').remove(); // gone on Save
+  if (e.target.id === 'tsave') saveSetting({ task_types: readTypes() }, '#tsmsg');
 };
 $('#settings').onchange = e => {
   if (e.target.dataset.feat) saveSetting({ hide: [...document.querySelectorAll('[data-feat]:not(:checked)')].map(c => c.dataset.feat) }).then(() => load());

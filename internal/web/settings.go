@@ -14,6 +14,7 @@ import (
 	"csviz/internal/harness"
 	"csviz/internal/model"
 	"csviz/internal/osopen"
+	"csviz/internal/task"
 )
 
 type vaultOut struct {
@@ -67,7 +68,13 @@ func settings(m *model.Model) (map[string]any, error) {
 		}
 		return l
 	}
-	return map[string]any{"ignore_skills": list(c.IgnoreSkills), "theme": c.Theme, "palette": c.Palette, "font": c.Font, "projects": config.Contract(c.Projects),
+	ts, terr := task.Load(model.TasksPath(m.ConfigPath))
+	taskErr := ""
+	if terr != nil {
+		taskErr = terr.Error()
+	}
+	return map[string]any{"taskTypes": ts.Types, "taskFile": config.Contract(model.TasksPath(m.ConfigPath)), "taskOverrides": len(ts.Overrides), "taskError": taskErr,
+		"ignore_skills": list(c.IgnoreSkills), "theme": c.Theme, "palette": c.Palette, "font": c.Font, "projects": config.Contract(c.Projects),
 		"vaults": vaults, "harnesses": harnesses(c), "peers": list(c.Peers), "share": c.Share, "configPath": m.ConfigPath, "pinned": m.Pinned, "viewer": c.Viewer, "viewer_cmd": c.ViewerCmd,
 		"debug": list(c.Debug), "debugCategories": diag.Categories, "hide": list(c.Hide), "features": Features, "logPath": diag.Path()}, nil
 }
@@ -77,7 +84,7 @@ func saveSettings(m *model.Model, body map[string]json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	set := map[string]any{}
+	set, tasks := map[string]any{}, false
 	for key, raw := range body {
 		switch key {
 		case "theme", "palette", "viewer":
@@ -120,6 +127,65 @@ func saveSettings(m *model.Model, body map[string]json.RawMessage) error {
 				return fmt.Errorf("token must be 8–128 characters with no spaces or quotes")
 			}
 			set[key] = v
+		case "task_types": // the whole list, as Settings edits it; renames carry hand-set sessions along
+			if m.ConfigPath == "" {
+				return fmt.Errorf("no config file, so no tasks.toml to save")
+			}
+			var v struct {
+				Types   []task.Type       `json:"types"`
+				Renames map[string]string `json:"renames"`
+			}
+			if json.Unmarshal(raw, &v) != nil {
+				return fmt.Errorf("task_types must be {types: [...], renames: {old: new}}")
+			}
+			cur, _ := task.Load(model.TasksPath(m.ConfigPath))
+			ts := make([]task.Type, len(v.Types))
+			for i, t := range v.Types {
+				ts[i] = task.Type{ID: strings.TrimSpace(t.ID), Label: strings.TrimSpace(t.Label), Broader: strings.TrimSpace(t.Broader), Certified: t.Certified,
+					Alt: words(t.Alt), Skills: words(t.Skills), Projects: words(t.Projects)}
+			}
+			ov := map[string]string{}
+			for id, t := range cur.Overrides {
+				if n, ok := v.Renames[t]; ok {
+					t = n
+				}
+				if slices.ContainsFunc(ts, func(x task.Type) bool { return x.ID == t }) {
+					ov[id] = t // a deleted type's sessions go back to the rules
+				}
+			}
+			if err := task.Save(model.TasksPath(m.ConfigPath), ts, ov); err != nil {
+				return fmt.Errorf("task types: %v", err)
+			}
+			tasks = true
+		case "task_override": // one session's type by hand ("" = back to the rules), and words for its type
+			if m.ConfigPath == "" {
+				return fmt.Errorf("no config file, so no tasks.toml to save")
+			}
+			var v struct {
+				Session string   `json:"session"`
+				Type    string   `json:"type"`
+				Words   []string `json:"add_words"`
+			}
+			if json.Unmarshal(raw, &v) != nil || v.Session == "" {
+				return fmt.Errorf("task_override must be {session, type, add_words}")
+			}
+			cur, err := task.Load(model.TasksPath(m.ConfigPath))
+			if err != nil {
+				return fmt.Errorf("fix %s first: %v", config.Contract(model.TasksPath(m.ConfigPath)), err)
+			}
+			if v.Type != "" && !cur.Has(v.Type) {
+				return fmt.Errorf("no task type %q", v.Type)
+			}
+			cur.Override(v.Session, v.Type)
+			for i := range cur.Types {
+				if cur.Types[i].ID == v.Type {
+					cur.Types[i].Alt = words(append(cur.Types[i].Alt, v.Words...))
+				}
+			}
+			if err := task.Save(model.TasksPath(m.ConfigPath), cur.Types, cur.Overrides); err != nil {
+				return err
+			}
+			tasks = true
 		case "share": // opt in to peers reading this machine's sessions
 			var v bool
 			if json.Unmarshal(raw, &v) != nil {
@@ -226,10 +292,21 @@ func saveSettings(m *model.Model, body map[string]json.RawMessage) error {
 		diag.Set(d)
 		diag.Logf(d0(d), "logging %v", d)
 	}
-	if set["vaults"] != nil || set["projects"] != nil || set["ignore_skills"] != nil || set["opencode"] != nil || set["pi"] != nil || set["peers"] != nil {
+	if set["vaults"] != nil || set["projects"] != nil || set["ignore_skills"] != nil || set["opencode"] != nil || set["pi"] != nil || set["peers"] != nil || tasks {
 		return m.Refresh()
 	}
 	return nil
+}
+
+// words trims, lower-cases and de-duplicates a word list, dropping blanks.
+func words(in []string) []string {
+	out := []string{}
+	for _, w := range in {
+		if w = strings.ToLower(strings.TrimSpace(w)); w != "" && !slices.Contains(out, w) {
+			out = append(out, w)
+		}
+	}
+	return out
 }
 
 func d0(d []string) string {

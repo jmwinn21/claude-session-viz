@@ -122,6 +122,9 @@ func Save(path string, ts []Type, overrides map[string]string) error {
 	return os.Rename(tmp, path)
 }
 
+// Has says whether the type id is listed.
+func (s *Set) Has(id string) bool { _, ok := s.at[id]; return ok }
+
 // Override sets session id's type by hand; "" goes back to Classify.
 func (s *Set) Override(id, typ string) {
 	if typ == "" {
@@ -167,15 +170,16 @@ type Result struct {
 	Also    []string `json:"also"`
 	Why     []string `json:"why"`
 	// Auto is what Classify found when Primary was picked by hand (Overrides); "" otherwise.
-	Auto   string `json:"auto,omitempty"`
-	ByHand bool   `json:"byHand,omitempty"`
+	Auto    string   `json:"auto,omitempty"`
+	AutoWhy []string `json:"autoWhy,omitempty"`
+	ByHand  bool     `json:"byHand,omitempty"`
 }
 
 // Classify gives the session's type: the hand-picked one when there is one, else the best score.
 func (s *Set) Classify(sess *parse.Session) Result {
 	r := s.score(sess)
 	if t, ok := s.Overrides[sess.ID]; ok {
-		return Result{Primary: t, Why: []string{"set by hand"}, Auto: r.Primary, ByHand: true}
+		return Result{Primary: t, Why: []string{"set by hand"}, Auto: r.Primary, AutoWhy: r.Why, ByHand: true}
 	}
 	return r
 }
