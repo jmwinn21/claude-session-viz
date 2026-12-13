@@ -183,7 +183,7 @@ the title 2 and an `alt` word in the first 3 prompts 1. The type with the highes
 the score is 2 or more. Ties go to the type listed first. Other types that reached 2 show as "Also".
 csviz reads the file again on every import. A file it cannot read gives a warning and the defaults.
 
-**Editing types in csviz:** Settings → Task types lists every type with its skills, projects and
+**Editing types in csviz** (browser, desktop app, phone and Herdr mod): Settings → Task types lists every type with its skills, projects and
 words. Open one to change its id, label, broader type, words, skills or projects, or to certify or
 delete it; **Add a type** starts a new one. **Save task types** checks the whole list first (ids are
 lower-case letters, digits, `-` and `_`; each broader type must exist) and saves nothing if one is
@@ -191,8 +191,9 @@ wrong. Renaming a type keeps the sessions set to it by hand; deleting one sends 
 rules.
 
 **Fixing one session:** the Session view shows the type, why it got it, and a **Type** picker. Pick
-the right type, optionally add words that should have matched (the buttons suggest words from the
-title that no type lists yet), and **Save type**. The words go into that type, so the rules find
+the right type, optionally add words that should have matched (the browser suggests words from the
+title that no type lists yet), and **Save type**. In the Herdr mod, type the words first, then click
+the type. The words go into that type, so the rules find
 similar sessions next time. **By the rules** removes the hand-set type.
 
 A session the rules get wrong can be set by hand. Its type is then "set by hand" and the Session

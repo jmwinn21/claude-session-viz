@@ -126,6 +126,10 @@ export default class Csviz extends View {
     this.skills.on("submit", (_e, cx) => this.saveSkills(cx));
     this.projects = InputState.new({ placeholder: "~/.claude/projects" });
     this.projects.on("submit", (_e, cx) => this.save({ projects: this.projects.value().trim() }, cx));
+    // task types: words for a session's hand-set type, and the fields of the type being edited
+    this.twords = InputState.new({ placeholder: "Words that should have matched, e.g. traceback" });
+    this.tt = Object.fromEntries(["id", "label", "broader", "alt", "skills", "projects"].map((k) => [k, InputState.new({ placeholder: k === "alt" ? "words, separated by commas" : k })]));
+    this.ttEdit = null; // index in prefs.taskTypes, -1 for a new type, null for none
     this.binPath = InputState.new({ placeholder: "Full path to csviz" });
     this.binPath.on("submit", (_e, cx) => { this.bin = this.binPath.value().trim() || "csviz"; localStorage.setItem("bin", this.bin); this.load(cx); });
     if (checking()) return;
@@ -257,6 +261,43 @@ export default class Csviz extends View {
 
   saveSkills(cx) { this.save({ ignore_skills: this.skills.value().split(",") }, cx); }
 
+  // setTask sets the open session's type by hand ("" = back to the rules), adding the typed words
+  // to that type, then reloads the session so its new type and the rules' verdict show.
+  setTask(type, cx) {
+    const id = this.detail?.summary?.id, add_words = type ? this.twords.value().split(",") : [];
+    this.taskNotice = "Saving…";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try { this.useSettings(JSON.parse(await this.csviz(["set", JSON.stringify({ task_override: { session: id, type, add_words } })]))); this.taskNotice = ""; this.twords.set_value(""); }
+      catch (e) { this.taskNotice = "Not saved: " + String(e.message).replace(/^csviz: /, ""); }
+      this.load(cx);
+      this.openSession(id, cx);
+    });
+  }
+
+  // editType loads a task type into the edit fields (-1: a new, empty one).
+  editType(i, cx) {
+    const x = this.prefs.taskTypes[i] || {};
+    for (const [k, st] of Object.entries(this.tt)) st.set_value(Array.isArray(x[k]) ? x[k].join(", ") : x[k] || "");
+    this.ttEdit = this.ttEdit === i ? null : i;
+    this.ttCert = !!x.certified;
+    cx.notify();
+  }
+
+  // saveTypes sends the whole list: the edited type put back (or appended), or one deleted.
+  saveTypes(del, cx) {
+    const list = (v) => v.split(",").map((w) => w.trim()).filter(Boolean), i = this.ttEdit, types = [...this.prefs.taskTypes], renames = {};
+    if (del) types.splice(i, 1);
+    else {
+      const v = (k) => this.tt[k].value().trim();
+      const x = { id: v("id"), label: v("label"), broader: v("broader"), alt: list(v("alt")), skills: list(v("skills")), projects: list(v("projects")), certified: this.ttCert };
+      if (i >= 0 && types[i].id !== x.id) renames[types[i].id] = x.id;
+      if (i >= 0) types[i] = x; else types.push(x);
+    }
+    this.ttEdit = null;
+    this.save({ task_types: { types, renames } }, cx);
+  }
+
   render(cx) {
     const t = look();
     const head = h_flex().gap(2).px(12).py(6).items_center().border_b(1).border_color(t.border).bg(t.chrome).flex_none().children([
@@ -335,8 +376,15 @@ export default class Csviz extends View {
       btn("resume", "Resume in a new tab", true, () => run("tab.new", { name: sm.title.slice(0, 30), folder: s.Project, argv: d.resumeArgv || ["claude", "--resume", s.ID] })).tooltip("Open a Herdr tab in the session's folder running its harness's resume command, to carry on where it stopped"),
       on("view.explore") && on("explore.compare") ? btn("cmp-add", this.cmp.includes(sm.id) ? "In compare" : `Compare (${this.cmp.length}/2)`, this.cmp.includes(sm.id), (_e, cx) => this.addCompare(sm.id, cx)).tooltip("Pick two sessions to see side by side on the Explore tab") : null,
       ...(on("sessions.task") ? [head3("Task", SHELP.task), d.task?.why?.length
-        ? v_flex().children([div().child(d.task.label), div().text_size(11).text_color(t.dim).child(d.task.why.join(", ")), d.task.also.length ? div().text_size(11).text_color(t.dim).child("Also: " + d.task.also.join(", ")) : null].filter(Boolean))
-        : div().text_color(t.dim).child("No task type matched")] : []),
+        ? v_flex().children([div().child(d.task.label), div().text_size(11).text_color(t.dim).child(d.task.why.join(", ")),
+          d.task.byHand ? div().text_size(11).text_color(t.dim).child(`The rules said: ${d.task.auto ? `${d.task.auto} (${(d.task.autoWhy || []).join(", ")})` : "no type"}`) : null,
+          d.task.also.length ? div().text_size(11).text_color(t.dim).child("Also: " + d.task.also.join(", ")) : null].filter(Boolean))
+        : div().text_color(t.dim).child("No task type matched"),
+        div().text_size(11).text_color(t.dim).child("Set it by hand; typed words are added to the type picked:"),
+        field(t, this.twords),
+        h_flex().gap(4).flex_wrap().children([btn("tt-auto", "By the rules", !d.task?.byHand, (_e, cx) => this.setTask("", cx)),
+          ...(d.task?.types || []).map((x) => btn(`tt-${x.id}`, x.label || x.id, d.task.byHand && d.task.primary === x.id, (_e, cx) => this.setTask(x.id, cx)))]),
+        this.taskNotice ? div().text_size(11).text_color(t.muted).child(this.taskNotice) : null] : []),
       head3("Vault notes", SHELP.notes),
       ...(d.notes.length ? d.notes.map((n, i) => v_flex().id(`note-${i}`).cursor_pointer().on_click((_e, cx) => this.openNote(n.id, cx)).children([
         h_flex().gap(6).children([div().text_color(t.accent).child(n.title), div().id(`kind-${i}`).tooltip(SHELP[n.kind] + (n.kind === "related" ? `. Score: ${n.score}` : "")).text_size(11).text_color(t.dim).child(n.kind === "related" ? "topic match" : n.kind)]),
@@ -666,6 +714,17 @@ export default class Csviz extends View {
 
   // ---- Settings: shared with every csviz front end through config.toml
 
+  typeForm(t, isNew) {
+    const f = (k, l) => h_flex().gap(8).items_center().children([div().w(70).flex_none().text_color(t.dim).child(l), div().flex_1().child(field(t, this.tt[k]))]);
+    return v_flex().gap(4).p(10).rounded(6).border_1().border_color(t.border).children([
+      f("id", "Id"), f("label", "Label"), f("broader", "Broader"), f("alt", "Words"), f("skills", "Skills"), f("projects", "Projects"),
+      h_flex().gap(4).children([btn("tt-cert", "Certified", !!this.ttCert, (_e, cx) => { this.ttCert = !this.ttCert; cx.notify(); }),
+        btn("tt-save", isNew ? "Add type" : "Save type", true, (_e, cx) => this.saveTypes(false, cx)),
+        isNew ? null : btn("tt-del", "Delete type", false, (_e, cx) => this.saveTypes(true, cx)),
+        btn("tt-cancel", "Cancel", false, (_e, cx) => { this.ttEdit = null; cx.notify(); })].filter(Boolean)),
+    ]);
+  }
+
   settingsView(t, cx) {
     const s = this.prefs, off = s.pinned;
     const seg = (key, opts) => h_flex().gap(2).children(opts.map(([v, l]) => btn(`${key}-${v}`, l, (s[key] || opts[0][0]) === v, (_e, cx) => this.save({ [key]: v }, cx))));
@@ -706,6 +765,16 @@ export default class Csviz extends View {
       ...(s.harnesses || []).map((h) => h_flex().gap(10).px(10).py(6).rounded(6).bg(t.raised).children([
         div().flex_1().child(`${h.label}  ·  ${h.found ? h.path : h.set === "off" ? "off" : "not found on this machine"}`),
       ])),
+      head3("Task types"),
+      div().text_color(t.dim).child(`From ${s.taskFile}${s.taskOverrides ? `; ${s.taskOverrides} sessions set by hand` : ""}. Click a type to edit it. Saving checks the whole list and keeps tasks.toml.bak.`),
+      s.taskError ? div().text_color(t.muted).child(s.taskError) : null,
+      ...(s.taskTypes || []).flatMap((x, i) => [
+        h_flex().id(`ttype-${i}`).gap(10).px(10).py(6).rounded(6).bg(this.ttEdit === i ? t.hover : t.raised).cursor_pointer().on_click((_e, cx) => this.editType(i, cx)).children([
+          div().w(110).flex_none().font_semibold().truncate().child(x.label || x.id),
+          div().flex_1().truncate().text_color(t.dim).child([...(x.skills || []).map((k) => "/" + k), ...(x.projects || []), ...(x.alt || [])].join(", ")),
+          x.certified ? null : div().text_size(11).text_color(t.dim).child("draft")].filter(Boolean)),
+        this.ttEdit === i ? this.typeForm(t, false) : null].filter(Boolean)),
+      this.ttEdit === -1 ? this.typeForm(t, true) : btn("tt-new", "Add a type", false, (_e, cx) => this.editType(-1, cx)),
       head3("Other machines"),
       div().text_color(t.dim).child((s.peers || []).length ? `Peers merged into every view: ${s.peers.join(", ")}. Change with csviz set '{"peers":[...]}'.` : `No peers; add one with csviz set '{"peers":["https://host.tailnet.ts.net"]}'.`),
       h_flex().gap(4).items_center().children([btn("share", "Share this machine's sessions with peers", !!s.share, (_e, cx) => this.save({ share: !s.share }, cx)),
