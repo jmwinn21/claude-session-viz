@@ -40,11 +40,12 @@ document.addEventListener('click', e => {
   else if (na) { e.preventDefault(); openNote(na.dataset.note); }
   else if (sa) { e.preventDefault(); openSession(sa.dataset.sid); }
   else if (tr) openSession(tr.dataset.id);
+  else if (e.target.closest('tr[data-task]')) { $('#q').value = 'task:' + e.target.closest('tr[data-task]').dataset.task; rowLimit = 200; drawSessions(); show('overview'); }
   else if (e.target.closest('tr[data-skill]')) { $('#q').value = e.target.closest('tr[data-skill]').dataset.skill; rowLimit = 200; drawSessions(); show('overview'); }
 });
 
 // Clickable rows and SVG cells carry tabindex; Enter or Space clicks them
-const KEYED = 'tr[data-id], tr[data-skill], rect[data-day], rect[data-sid]';
+const KEYED = 'tr[data-id], tr[data-skill], tr[data-task], rect[data-day], rect[data-sid]';
 document.addEventListener('keydown', e => {
   if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.(KEYED)) { e.preventDefault(); e.target.dispatchEvent(new MouseEvent('click', { bubbles: true })); }
 });
@@ -136,13 +137,13 @@ function drawSessions() {
     }), 200);
   }
   const inPrompts = on('sessions.search') && q.length >= 3 && hitsFor === q ? hits : {};
-  const rows = sessions.filter(s => (!p || s.project === p) && (!q || inPrompts[s.id] || `${s.title} ${s.project} ${s.start} ${s.model} ${(s.skills || []).join(' ')}`.toLowerCase().includes(q)));
+  const rows = sessions.filter(s => (!p || s.project === p) && (!q || inPrompts[s.id] || `${s.title} ${s.project} ${s.start} ${s.model} ${(s.skills || []).join(' ')} ${s.task} ${(s.tasks || []).map(k => 'task:' + k).join(' ')}`.toLowerCase().includes(q)));
   if (!rows.length) { $('#sessions').innerHTML = '<tr><td class="dim">No sessions match. Clear the filter to see all.</td></tr>'; return; }
-  const mcol = on('sessions.model');
-  $('#sessions').innerHTML = `<thead><tr><th>Start</th><th>Project</th><th>Title</th>${mcol ? '<th>Model</th>' : ''}<th class="num">Duration</th><th class="num">Cost</th><th class="num">Tools</th><th class="num">Notes</th></tr></thead><tbody>` +
-    rows.slice(0, rowLimit).map(s => `<tr data-id="${esc(s.id)}"><td>${esc(s.start)}</td><td>${esc(base(s.project))}</td><td>${esc(s.title)}${s.archived ? ' <span class="tag">archived</span>' : ''}${mcol ? skillTags(s.skills) : ''}${(inPrompts[s.id] || []).map(t => `<small class="snip">${esc(t)}</small>`).join('')}</td>${mcol ? `<td>${esc(shortModel(s.model))}</td>` : ''}` +
+  const mcol = on('sessions.model'), tcol = on('sessions.task');
+  $('#sessions').innerHTML = `<thead><tr><th>Start</th><th>Project</th><th>Title</th>${tcol ? `<th title="${esc(SHELP.task)}">Task</th>` : ''}${mcol ? '<th>Model</th>' : ''}<th class="num">Duration</th><th class="num">Cost</th><th class="num">Tools</th><th class="num">Notes</th></tr></thead><tbody>` +
+    rows.slice(0, rowLimit).map(s => `<tr data-id="${esc(s.id)}"><td>${esc(s.start)}</td><td>${esc(base(s.project))}</td><td>${esc(s.title)}${s.archived ? ' <span class="tag">archived</span>' : ''}${mcol ? skillTags(s.skills) : ''}${(inPrompts[s.id] || []).map(t => `<small class="snip">${esc(t)}</small>`).join('')}</td>${tcol ? `<td>${esc(s.task)}</td>` : ''}${mcol ? `<td>${esc(shortModel(s.model))}</td>` : ''}` +
       `<td class="num">${dur(s.durationSec)}</td><td class="num">${usd(s.cost)}</td><td class="num">${s.tools}${s.errors ? ` <span class="err">${s.errors} failed</span>` : ''}</td><td class="num">${s.notes || ''}</td></tr>`).join('') +
-    (rows.length > rowLimit ? `<tr><td colspan="8"><button class="btn link" id="more">Show the next ${Math.min(500, rows.length - rowLimit)} of ${rows.length - rowLimit} more sessions</button></td></tr>` : '') + '</tbody>';
+    (rows.length > rowLimit ? `<tr><td colspan="9"><button class="btn link" id="more">Show the next ${Math.min(500, rows.length - rowLimit)} of ${rows.length - rowLimit} more sessions</button></td></tr>` : '') + '</tbody>';
   if ($('#more')) $('#more').onclick = e => { e.stopPropagation(); rowLimit += 500; drawSessions(); };
 }
 $('#q').oninput = $('#proj').onchange = () => { rowLimit = 200; drawSessions(); clearState(); };
@@ -177,6 +178,7 @@ const SHELP = {
   related: 'Topic match: the note’s title, an alias or its tags appear in the session title or first 20 prompts. Title or alias scores 3, each tag 1; 3 or more links it. A guess, not proof',
   topics: 'Tags (#) and folders (/) of the linked notes',
   relatedSessions: 'Other sessions linked to the same notes, most shared notes first',
+  task: 'Task type from tasks.toml: a skill it ran scores 3, its project 2, a type\'s word in the title 2, in the first 3 prompts 1. The highest score of 2 or more wins; filter with task:<id>',
 };
 const tip = (text, key) => `<span title="${esc(SHELP[key])}">${text}</span>`;
 
@@ -232,7 +234,7 @@ async function openSession(id) {
     ${on('session.context') ? contextChart(d.session.Turns || [], d.turnCost || []) : ''}
     ${on('session.replay') ? `<p class="replay"><label title="${esc(SHELP.replay)}">Replay <input type="range" id="rslider" min="0" max="1000" value="1000" aria-label="Replay the session up to a point in time"></label> <span id="rlabel" class="dim" title="${esc(SHELP.turns)}">Whole session</span></p>` : ''}
     <div class="cols"><div><label title="${esc(SHELP.tools)}"><input type="checkbox" id="showtools"> Show tool calls (${(d.session.Tools || []).length})</label>${timeline(d.session, d.promptCost)}</div>
-    <aside><h3 title="${esc(SHELP.notes)}">Vault notes</h3><ul>${notes}</ul>${on('session.related') ? `<h3 title="${esc(SHELP.topics)}">Topics</h3><p>${topics}</p><h3 title="${esc(SHELP.relatedSessions)}">Related sessions</h3><ul>${related}</ul>` : ''}</aside></div>`;
+    <aside>${on('sessions.task') ? `<h3 title="${esc(SHELP.task)}">Task</h3><p>${d.task.why.length ? `${esc(d.task.label)} <small class="dim">${d.task.why.map(esc).join(', ')}</small>${d.task.also.length ? `<br><small class="dim">Also: ${d.task.also.map(esc).join(', ')}</small>` : ''}` : '<span class="dim">No task type matched</span>'}</p>` : ''}<h3 title="${esc(SHELP.notes)}">Vault notes</h3><ul>${notes}</ul>${on('session.related') ? `<h3 title="${esc(SHELP.topics)}">Topics</h3><p>${topics}</p><h3 title="${esc(SHELP.relatedSessions)}">Related sessions</h3><ul>${related}</ul>` : ''}</aside></div>`;
   if ($('#rslider')) $('#rslider').oninput = e => replay(d, +e.target.value);
   $('#rcopy').onclick = () => copy(d.resume, $('#rcopy'));
   $('#showtools').onchange = e => $('#session').classList.toggle('tools', e.target.checked);
@@ -646,7 +648,12 @@ async function compare() {
 // Insights: things csviz suggests changing
 function drawInsights(st) {
   const allow = (st.allow || []).map(a => a.Rule);
-  $('#insights').innerHTML = (on('insights.repeats') ? `<h2>Prompts worth a skill</h2><p class="dim">Prompts that start the same way, typed 3 or more times in 2 or more sessions. A skill or slash command could save typing them.</p>
+  const tk = st.tasks || { types: [], total: 0, unclassified: 0, unclassifiedRows: [] };
+  $('#insights').innerHTML = (on('insights.tasks') ? `<h2>Task types</h2><p class="dim">${tk.total - tk.unclassified} of ${tk.total} sessions (${pct(tk.total ? (tk.total - tk.unclassified) / tk.total : 0)}) have a task type. Types and their words come from ${tk.file ? `<code>${esc(tk.file)}</code>` : 'the defaults'}; edit it to add or certify types. Click a type to list its sessions.</p>
+    <table><thead><tr><th>Type</th><th>Broader</th><th class="num">Sessions</th><th class="num">Cost</th><th>Status</th></tr></thead><tbody>${tk.types.map(x =>
+      `<tr data-task="${esc(x.id)}"><td>${esc(x.label)}</td><td>${esc(x.broader)}</td><td class="num">${x.sessions}</td><td class="num">${usd(x.cost)}</td><td>${x.certified ? 'certified' : '<span class="dim">draft</span>'}</td></tr>`).join('')}</tbody></table>
+    <h3>Unclassified sessions</h3>${tk.unclassifiedRows.length ? `<p class="dim">The newest ${tk.unclassifiedRows.length} of ${tk.unclassified}. Words they share are candidates for a type's <code>alt</code> list.</p><table><thead><tr><th>Start</th><th>Project</th><th>Title</th><th class="num">Cost</th></tr></thead><tbody>${tk.unclassifiedRows.map(s =>
+      `<tr data-id="${esc(s.id)}"><td>${esc(s.start)}</td><td>${esc(base(s.project))}</td><td>${esc(s.title)}${skillTags(s.skills)}</td><td class="num">${usd(s.cost)}</td></tr>`).join('')}</tbody></table>` : '<p class="dim">Every session has a task type.</p>'}` : '') + (on('insights.repeats') ? `<h2>Prompts worth a skill</h2><p class="dim">Prompts that start the same way, typed 3 or more times in 2 or more sessions. A skill or slash command could save typing them.</p>
     ${(st.repeats || []).length ? `<table><thead><tr><th>Starts with</th><th class="num">Times</th><th class="num">Sessions</th><th>Examples</th></tr></thead><tbody>${st.repeats.map(r =>
       `<tr><td>${esc(r.Key)}…</td><td class="num">${r.N}</td><td class="num">${r.Sessions}</td><td>${r.Examples.map(x => `<small class="snip">${esc(x)}</small>`).join('')}</td></tr>`).join('')}</tbody></table>` : '<p class="dim">Nothing repeats often enough yet.</p>'}` : '') +
     (on('insights.allow') ? `<h2>Permission allowlist</h2><p class="dim">Read-only shell commands you run often that ~/.claude/settings.json does not allow yet. Paste into "permissions" → "allow" to stop being asked.</p>

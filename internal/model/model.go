@@ -20,6 +20,7 @@ import (
 	"csviz/internal/parse"
 	"csviz/internal/stats"
 	"csviz/internal/store"
+	"csviz/internal/task"
 	"csviz/internal/vault"
 )
 
@@ -40,6 +41,10 @@ type Snap struct {
 	Repeats          []stats.Repeat
 	Allow            []stats.Allow
 	Failures         []stats.Failure
+	TaskSet          *task.Set              // tasks.toml, or the defaults
+	Tasks            map[string]task.Result // per session id; shared by every Range
+	TaskStats        []task.Stat
+	Unclassified     []*stats.Row // sessions with no task type, newest first
 	Prices           map[string]config.Price
 	Hide             []string // features Settings hides (internal/web/features.go)
 	Unpriced         []string
@@ -154,6 +159,13 @@ func (m *Model) Refresh() error {
 	}
 	m.vaults = loaded
 	s.Rows, s.Prices, s.Hide = stats.Rows(ss, m.prices), m.prices, slices.Clone(m.cfg.Hide)
+	s.TaskSet = task.Default()
+	if m.ConfigPath != "" {
+		if s.TaskSet, err = task.Load(TasksPath(m.ConfigPath)); err != nil {
+			s.Warnings = append(s.Warnings, err.Error()+" (using the default task types)")
+		}
+	}
+	s.classify()
 	// links come from the archive's cache when neither the session nor any vault note changed
 	cached, err := m.store.Links()
 	if err != nil {
@@ -200,6 +212,32 @@ func (m *Model) Refresh() error {
 	return nil
 }
 
+// TasksPath is tasks.toml beside config.toml.
+func TasksPath(configPath string) string {
+	return filepath.Join(filepath.Dir(configPath), "tasks.toml")
+}
+
+// classify gives every session its task type. Cheap (a few phrase lookups per session), so it
+// runs on every Refresh instead of being cached.
+func (s *Snap) classify() {
+	s.Tasks = make(map[string]task.Result, len(s.Rows))
+	for _, r := range s.Rows {
+		s.Tasks[r.S.ID] = s.TaskSet.Classify(r.S)
+	}
+}
+
+// Task is a session's primary task label ("" for none) and every type a task filter matches.
+func (s *Snap) Task(id string) (string, []string) {
+	if s == nil || s.TaskSet == nil {
+		return "", nil
+	}
+	r := s.Tasks[id]
+	if r.Primary == "" {
+		return "", nil
+	}
+	return s.TaskSet.Label(r.Primary), s.TaskSet.Ids(r)
+}
+
 // aggregate fills the rollups (cost, tools, insights) from s.Rows.
 func (s *Snap) aggregate() {
 	ss := make([]*parse.Session, len(s.Rows))
@@ -212,6 +250,18 @@ func (s *Snap) aggregate() {
 	s.TopPrompts, s.Hours, s.Flow = stats.TopPrompts(s.Rows, s.Prices, 30), stats.HourOfWeek(s.Rows, s.Prices), stats.ToolFlow(ss, 40)
 	s.Repeats, s.Allow, s.Failures = stats.RepeatedPrompts(s.Rows, 20), stats.AllowSuggestions(ss, 20), stats.Failures(ss, 30)
 	s.Unpriced = stats.Unpriced(s.Rows)
+	if s.TaskSet != nil {
+		ids, cost := make([]string, len(s.Rows)), map[string]float64{}
+		s.Unclassified = nil
+		for i := range s.Rows {
+			r := &s.Rows[i]
+			ids[i], cost[r.S.ID] = r.S.ID, r.Cost
+			if s.Tasks[r.S.ID].Primary == "" {
+				s.Unclassified = append(s.Unclassified, r)
+			}
+		}
+		s.TaskStats = s.TaskSet.Stats(ids, func(id string) float64 { return cost[id] }, s.Tasks)
+	}
 }
 
 // Range returns the Snap cut to sessions started from `from` to `to`, both "2006-01-02" local days
@@ -230,7 +280,7 @@ func (s *Snap) Range(from, to string) *Snap {
 	if s.rkey == key {
 		return s.rsnap
 	}
-	r := &Snap{Vaults: s.Vaults, Prices: s.Prices, Hide: s.Hide, Sync: s.Sync, Warnings: s.Warnings, Took: s.Took,
+	r := &Snap{Vaults: s.Vaults, Prices: s.Prices, Hide: s.Hide, Sync: s.Sync, Warnings: s.Warnings, Took: s.Took, TaskSet: s.TaskSet, Tasks: s.Tasks,
 		ByID: map[string]*stats.Row{}, Links: map[string]link.Links{}, NoteSessions: map[*vault.Note][]string{}}
 	for _, row := range s.Rows {
 		if d := stats.Day(row); (from == "" || d >= from) && (to == "" || d <= to) {

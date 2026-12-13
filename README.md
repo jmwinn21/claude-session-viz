@@ -81,8 +81,9 @@ The desktop window and `serve` open at once and fill in when the import finishes
 has these views (the terminal UI has all but Note, Explore, Insights, Graph and Settings, and shows
 Insights inside Tools; the Herdr mod all but Note):
 
-- **Sessions:** an activity heatmap and every session, newest first, with the model that cost the
-  most and the skills it ran. Filter by title, project, date, model or skill. Three or more letters also search everything you typed to Claude, and show the matching
+- **Sessions:** an activity heatmap and every session, newest first, with its task type, the model
+  that cost the most and the skills it ran. Filter by title, project, date, model, skill or task type
+  (`task:<id>` lists one type and its narrower types). Three or more letters also search everything you typed to Claude, and show the matching
   lines (in the Herdr mod, press Enter to search prompts). The desktop and browser table shows 200
   rows, then "Show the next 500".
 - **Session:** your prompts in order, subagents (click to expand), linked notes, topics and related
@@ -109,7 +110,8 @@ Insights inside Tools; the Herdr mod all but Note):
   shell commands and most-touched files.
 - **Explore** (desktop, browser and Herdr): projects over time as swimlanes, one bar per session; and two
   sessions side by side (cost, prompts, cost per prompt, peak context, tools, failures).
-- **Insights:** prompts worth a skill (the same opening typed 3+ times in 2+ sessions), a
+- **Insights:** task types with how many sessions and dollars each one has, and the newest
+  sessions with no type (see [Task types](#task-types)); prompts worth a skill (the same opening typed 3+ times in 2+ sessions), a
   permission allowlist of read-only commands you run often that `~/.claude/settings.json` doesn't
   allow yet, ready to paste, and failing tool calls grouped by command with the latest error.
 - **Graph** (desktop, browser and Herdr): sessions, notes, topics and projects, and the links between them.
@@ -120,6 +122,29 @@ Insights inside Tools; the Herdr mod all but Note):
   and every front end hides it. Changes are saved to `config.toml`; from scripts, use `csviz set '{"theme":"dark"}'`.
   Started with `--vault` or `--projects`, csviz keeps those for the run and greys out vaults and
   the projects folder.
+
+### Task types
+
+Every session gets a task type, such as Review, Debug or Release, from `tasks.toml` beside
+`config.toml` (`~/.config/csviz/tasks.toml` on Linux). Without the file, csviz uses eight generic
+draft types. The Session view shows the type and the evidence for it, for example
+`skill /code-review, title: review`.
+
+```toml
+[[type]]
+id = "pr"                 # what task:pr filters on
+label = "PR"              # shown in lists; defaults to the id
+broader = "ticket"        # optional parent type: task:ticket also lists PR sessions
+alt = ["pr", "pull request"]               # words and phrases, matched as whole words
+skills = ["pull-request-descriptions"]     # skills or slash commands, with or without a plugin prefix
+projects = ["MyRepo"]                       # project folder name or full path
+certified = true          # you checked it; Insights marks the others as drafts
+```
+
+How a session is scored: each listed skill it ran is worth 3, a listed project 2, an `alt` word in
+the title 2 and an `alt` word in the first 3 prompts 1. The type with the highest score wins if
+the score is 2 or more. Ties go to the type listed first. Other types that reached 2 show as "Also".
+csviz reads the file again on every import. A file it cannot read gives a warning and the defaults.
 
 ### Hiding sessions from a skill
 

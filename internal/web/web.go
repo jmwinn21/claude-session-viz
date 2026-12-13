@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"csviz/internal/config"
 	"csviz/internal/diag"
 	"csviz/internal/graph"
 	"csviz/internal/model"
@@ -36,6 +37,8 @@ type summary struct {
 	Archived    bool     `json:"archived"`
 	Model       string   `json:"model"`  // the model that cost the most
 	Skills      []string `json:"skills"` // skills and slash commands it ran
+	Task        string   `json:"task"`   // primary task type's label, "" for none
+	Tasks       []string `json:"tasks"`  // task type ids a filter matches: primary, others, broader
 }
 
 type noteOut struct {
@@ -54,7 +57,8 @@ func sum(s *model.Snap, r *stats.Row) summary {
 	if s != nil {
 		notes = len(s.Links[r.S.ID].All())
 	}
-	return summary{ID: r.S.ID, Title: r.S.Title, Project: r.S.Project, Start: r.S.Start.Local().Format("2006-01-02 15:04"),
+	label, ids := s.Task(r.S.ID)
+	return summary{Task: label, Tasks: ids, ID: r.S.ID, Title: r.S.Title, Project: r.S.Project, Start: r.S.Start.Local().Format("2006-01-02 15:04"),
 		DurationSec: r.Duration.Seconds(), Cost: r.Cost, Tokens: r.Usage.Total(), CacheHit: r.CacheHit,
 		Tools: r.ToolCount, Errors: r.Errors, Notes: notes, Archived: r.S.Archived,
 		Model: r.MainModel(), Skills: slices.Compact(slices.Sorted(slices.Values(r.S.Skills)))}
@@ -125,7 +129,13 @@ func Handler(m *model.Model) http.Handler {
 		for _, rr := range s.RelatedSessions(id, 8) {
 			related = append(related, sum(s, rr))
 		}
-		writeJSON(w, map[string]any{"session": row.S, "summary": sum(s, row), "notes": notes, "topics": s.Topics(id), "related": related, "resume": resume(row),
+		tr := s.Tasks[id]
+		also := []string{}
+		for _, a := range tr.Also {
+			also = append(also, s.TaskSet.Label(a))
+		}
+		task := map[string]any{"label": s.TaskSet.Label(tr.Primary), "why": tr.Why, "also": also}
+		writeJSON(w, map[string]any{"session": row.S, "summary": sum(s, row), "task": task, "notes": notes, "topics": s.Topics(id), "related": related, "resume": resume(row),
 			"promptCost": stats.PromptCosts(row.S, s.Prices), "turnCost": stats.TurnCosts(row.S, s.Prices)})
 	})
 
@@ -223,7 +233,12 @@ func Handler(m *model.Model) http.Handler {
 		for _, rr := range stats.TopByCost(s.Rows, 10) {
 			top = append(top, sum(s, rr))
 		}
-		writeJSON(w, map[string]any{"byDay": s.ByDay, "byProject": s.ByProject, "byModel": s.ByModel, "skills": s.Skills, "topPrompts": s.TopPrompts, "hours": s.Hours, "flow": s.Flow,
+		un := []summary{}
+		for _, rr := range s.Unclassified[:min(20, len(s.Unclassified))] {
+			un = append(un, sum(s, rr))
+		}
+		tasks := map[string]any{"types": s.TaskStats, "total": len(s.Rows), "unclassified": len(s.Unclassified), "unclassifiedRows": un, "file": tasksFile(m)}
+		writeJSON(w, map[string]any{"tasks": tasks, "byDay": s.ByDay, "byProject": s.ByProject, "byModel": s.ByModel, "skills": s.Skills, "topPrompts": s.TopPrompts, "hours": s.Hours, "flow": s.Flow,
 			"repeats": s.Repeats, "allow": s.Allow, "failures": s.Failures, "top": top, "tools": s.Tools,
 			"bash": s.Bash, "files": s.Files, "unpriced": s.Unpriced, "sync": s.Sync, "warnings": s.Warnings, "took": s.Took})
 	})
@@ -316,4 +331,12 @@ func logged(h http.Handler) http.Handler {
 		h.ServeHTTP(sw, r)
 		diag.Logf("api", "%s %s %d %s", r.Method, r.URL.RequestURI(), sw.code, time.Since(t0).Round(time.Microsecond))
 	})
+}
+
+// tasksFile is where task types are read from, "" when csviz runs without a config file.
+func tasksFile(m *model.Model) string {
+	if m.ConfigPath == "" {
+		return ""
+	}
+	return config.Contract(model.TasksPath(m.ConfigPath))
 }

@@ -11,6 +11,7 @@ type Feature struct {
 var Features = []Feature{
 	{"sessions.heatmap", "Sessions", "Activity heatmap"},
 	{"sessions.model", "Sessions", "Model and skills in the list"},
+	{"sessions.task", "Sessions", "Task type in the list and the Session view"},
 	{"sessions.search", "Sessions", "Search prompts as you type (3+ letters)"},
 	{"session.cost", "Session", "Cost of each prompt"},
 	{"session.context", "Session", "Context and cost chart"},
@@ -35,6 +36,7 @@ var Features = []Feature{
 	{"explore.lanes", "Explore", "Project swimlanes"},
 	{"explore.compare", "Explore", "Compare two sessions"},
 	{"view.insights", "Insights", "Insights view"},
+	{"insights.tasks", "Insights", "Task types and unclassified sessions"},
 	{"insights.repeats", "Insights", "Prompts worth a skill"},
 	{"insights.allow", "Insights", "Permission allowlist suggestions"},
 	{"insights.failures", "Insights", "Failing tool calls"},

@@ -78,8 +78,14 @@ func normalize(s string) string {
 	return strings.TrimSpace(nonWord.ReplaceAllString(strings.ToLower(s), " "))
 }
 
+// Normalize is the form names and text are compared in: lower case, words split by single spaces.
+func Normalize(s string) string { return normalize(s) }
+
+// Phrases is every run of 1..6 consecutive normalized words in text.
+func Phrases(text string) map[string]bool { return indexText(text) }
+
 // phrases is every run of 1..maxWords consecutive words in the text.
-type phrases map[string]bool
+type phrases = map[string]bool
 
 func indexText(text string) phrases {
 	w := strings.Fields(normalize(text))

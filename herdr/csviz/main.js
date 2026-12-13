@@ -53,6 +53,7 @@ const SHELP = {
   related: 'Topic match: the note’s title, an alias or its tags appear in the session title or first 20 prompts. Title or alias scores 3, each tag 1; 3 or more links it. A guess, not proof',
   topics: 'Tags (#) and folders (/) of the linked notes',
   relatedSessions: 'Other sessions linked to the same notes, most shared notes first',
+  task: 'Task type from tasks.toml: a skill it ran scores 3, its project 2, a type\'s word in the title 2, in the first 3 prompts 1. The highest score of 2 or more wins; filter with task:<id>',
 };
 const tipped = (id, key, text) => div().id(id).tooltip(SHELP[key]).child(text);
 
@@ -290,7 +291,7 @@ export default class Csviz extends View {
   list(t, cx) {
     const q = this.filter.value().toLowerCase();
     const hits = q && this.hitsFor === q.trim() ? this.hits : {};
-    const rows = this.sessions.filter((s) => !q || hits[s.id] || `${s.title} ${s.project} ${s.start} ${s.model} ${(s.skills || []).join(" ")}`.toLowerCase().includes(q));
+    const rows = this.sessions.filter((s) => !q || hits[s.id] || `${s.title} ${s.project} ${s.start} ${s.model} ${(s.skills || []).join(" ")} ${s.task} ${(s.tasks || []).map((k) => "task:" + k).join(" ")}`.toLowerCase().includes(q));
     const linked = this.sessions.filter((s) => s.notes).length;
     const total = this.sessions.reduce((a, s) => a + s.cost, 0);
     const first = this.sessions.map((s) => s.start).sort()[0];
@@ -307,6 +308,7 @@ export default class Csviz extends View {
             v_flex().flex_1().min_w(0).children([div().truncate().child(s.title + (s.archived ? "  (archived)" : "")),
               on("sessions.model") && s.skills?.length ? div().truncate().text_size(11).text_color(t.muted).child(s.skills.map((k) => "/" + k).join("  ")) : null,
               ...(hits[s.id] || []).slice(0, 2).map((x) => div().truncate().text_size(11).text_color(t.dim).child(x))].filter(Boolean)),
+            on("sessions.task") ? div().w(100).flex_none().truncate().text_color(t.muted).child(s.task || "") : null,
             on("sessions.model") ? div().w(110).flex_none().truncate().text_color(t.muted).child((s.model || "").replace(/^claude-/, "")) : null,
             div().w(48).flex_none().text_right().text_color(t.muted).child(dur(s.durationSec)),
             div().w(64).flex_none().text_right().child(usd(s.cost)),
@@ -327,6 +329,9 @@ export default class Csviz extends View {
     const side = v_flex().w(280).flex_none().gap(6).children([
       btn("resume", "Resume in a new tab", true, () => run("tab.new", { name: sm.title.slice(0, 30), folder: s.Project, argv: ["claude", "--resume", s.ID] })).tooltip("Open a Herdr tab in the session's folder running claude --resume, to carry on where it stopped"),
       on("view.explore") && on("explore.compare") ? btn("cmp-add", this.cmp.includes(sm.id) ? "In compare" : `Compare (${this.cmp.length}/2)`, this.cmp.includes(sm.id), (_e, cx) => this.addCompare(sm.id, cx)).tooltip("Pick two sessions to see side by side on the Explore tab") : null,
+      ...(on("sessions.task") ? [head3("Task", SHELP.task), d.task?.why?.length
+        ? v_flex().children([div().child(d.task.label), div().text_size(11).text_color(t.dim).child(d.task.why.join(", ")), d.task.also.length ? div().text_size(11).text_color(t.dim).child("Also: " + d.task.also.join(", ")) : null].filter(Boolean))
+        : div().text_color(t.dim).child("No task type matched")] : []),
       head3("Vault notes", SHELP.notes),
       ...(d.notes.length ? d.notes.map((n, i) => v_flex().id(`note-${i}`).cursor_pointer().on_click((_e, cx) => this.openNote(n.id, cx)).children([
         h_flex().gap(6).children([div().text_color(t.accent).child(n.title), div().id(`kind-${i}`).tooltip(SHELP[n.kind] + (n.kind === "related" ? `. Score: ${n.score}` : "")).text_size(11).text_color(t.dim).child(n.kind === "related" ? "topic match" : n.kind)]),
@@ -498,7 +503,16 @@ export default class Csviz extends View {
   insights(t) {
     const st = this.stats, allow = (st.allow || []).map((a) => a.Rule);
     const row = (id, cells) => h_flex().id(id).gap(14).px(8).py(3).border_b(1).border_color(t.border).children(cells);
+    const tk = st.tasks || { types: [], total: 0, unclassified: 0, unclassifiedRows: [] }, typed = tk.total - tk.unclassified;
     return v_flex().id("insights").size_full().overflow_y_scrollbar().p(20).gap(4).children([
+      ...(on("insights.tasks") ? [head3("Task types", SHELP.task),
+        div().text_color(t.dim).child(`${typed} of ${tk.total} sessions (${tk.total ? Math.round((100 * typed) / tk.total) : 0}%) have a task type, from ${tk.file || "the defaults"}. Click a type to list its sessions.`),
+        ...tk.types.map((x) => row(`tk-${x.id}`, [div().flex_1().truncate().child(x.label), div().w(110).truncate().text_color(t.dim).child(x.broader || ""), div().w(70).text_right().child(String(x.sessions)),
+          div().w(90).text_right().child(usd(x.cost)), div().w(70).text_color(t.dim).child(x.certified ? "certified" : "draft")])
+          .hover((h) => h.bg(t.hover)).cursor_pointer().on_click((_e, cx) => { this.filter.set_value("task:" + x.id); this.tab = "Sessions"; cx.notify(); })),
+        ...(tk.unclassifiedRows.length ? [div().pt(6).text_color(t.dim).child(`Unclassified: the newest ${tk.unclassifiedRows.length} of ${tk.unclassified}`),
+          ...tk.unclassifiedRows.map((s) => row(`un-${s.id}`, [div().w(118).flex_none().text_color(t.dim).child(s.start), div().flex_1().truncate().child(s.title), div().w(140).truncate().text_color(t.muted).child(base(s.project))])
+            .hover((h) => h.bg(t.hover)).cursor_pointer().on_click((_e, cx) => this.openSession(s.id, cx)))] : [])] : []),
       ...(on("insights.repeats") ? [head3("Prompts worth a skill"), div().text_color(t.dim).child("Prompts that start the same way, typed 3 or more times in 2 or more sessions."),
         ...((st.repeats || []).length ? st.repeats.map((r, i) => row(`rp-${i}`, [div().w(260).flex_none().truncate().child(r.Key + "…"), div().w(60).text_right().child(String(r.N)),
           div().flex_1().truncate().text_size(12).text_color(t.dim).child(r.Examples.join("  ·  "))])) : [empty(t, "Nothing repeats often enough yet.")])] : []),

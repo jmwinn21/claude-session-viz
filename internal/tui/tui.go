@@ -110,8 +110,8 @@ func (u *ui) dateKey(in *textinput.Model, msg tea.KeyMsg) tea.Cmd {
 }
 
 func columns(w int) []table.Column {
-	title := max(20, w-16-14-12-7-8-6-6-18)
-	return []table.Column{{Title: "Start", Width: 16}, {Title: "Project", Width: 14}, {Title: "Title", Width: title}, {Title: "Model", Width: 12},
+	title := max(20, w-16-14-12-12-7-8-6-6-20)
+	return []table.Column{{Title: "Start", Width: 16}, {Title: "Project", Width: 14}, {Title: "Title", Width: title}, {Title: "Task", Width: 12}, {Title: "Model", Width: 12},
 		{Title: "Dur", Width: 7}, {Title: "Cost", Width: 8}, {Title: "Tools", Width: 6}, {Title: "Notes", Width: 6}}
 }
 
@@ -129,7 +129,8 @@ func (u *ui) reload() {
 	for i := range s.Rows {
 		r := &s.Rows[i]
 		start := r.S.Start.Local().Format("2006-01-02 15:04")
-		if q != "" && !inPrompts[r.S.ID] && !strings.Contains(strings.ToLower(r.S.Title+" "+r.S.Project+" "+start+" "+r.MainModel()+" "+strings.Join(r.S.Skills, " ")), q) {
+		task, ids := s.Task(r.S.ID)
+		if q != "" && !inPrompts[r.S.ID] && !strings.Contains(strings.ToLower(r.S.Title+" "+r.S.Project+" "+start+" "+r.MainModel()+" "+strings.Join(r.S.Skills, " ")+" "+task+" task:"+strings.Join(ids, " task:")), q) {
 			continue
 		}
 		u.rows = append(u.rows, r)
@@ -137,7 +138,10 @@ func (u *ui) reload() {
 		if r.S.Archived {
 			title += " [archived]"
 		}
-		trs = append(trs, table.Row{start, base(r.S.Project), title, modelCol(s, r), fmtDur(r.Duration), fmt.Sprintf("$%.2f", r.Cost),
+		if !s.Shows("sessions.task") {
+			task = ""
+		}
+		trs = append(trs, table.Row{start, base(r.S.Project), title, task, modelCol(s, r), fmtDur(r.Duration), fmt.Sprintf("$%.2f", r.Cost),
 			fmt.Sprint(r.ToolCount), fmt.Sprint(len(s.Links[r.S.ID].All()))})
 	}
 	u.table.SetRows(trs)
@@ -386,6 +390,13 @@ func (u *ui) renderSession(s *model.Snap) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n%s\n\n", boldT.Render(r.S.Title), dimT.Render(fmt.Sprintf("%s   %s   %s   $%.2f   %s tokens   %.0f%% cache hits",
 		r.S.Project, r.S.Start.Local().Format("2006-01-02 15:04"), fmtDur(r.Duration), r.Cost, fmtTok(r.Usage.Total()), r.CacheHit*100)))
+	if tr := s.Tasks[u.curID]; s.Shows("sessions.task") {
+		if tr.Primary == "" {
+			b.WriteString(boldT.Render("Task") + dimT.Render(" none matched") + "\n")
+		} else {
+			b.WriteString(boldT.Render("Task") + " " + s.TaskSet.Label(tr.Primary) + dimT.Render(" ("+strings.Join(tr.Why, ", ")+")") + "\n")
+		}
+	}
 	b.WriteString(boldT.Render("Vault notes") + "\n")
 	if len(u.notes) == 0 {
 		b.WriteString(dimT.Render("  none linked") + "\n")
@@ -575,6 +586,20 @@ func renderTools(s *model.Snap) string {
 		}
 	}
 	if s.Shows("view.insights") {
+		if s.Shows("insights.tasks") && s.TaskSet != nil {
+			n := len(s.Rows) - len(s.Unclassified)
+			fmt.Fprintf(&b, "\n%s %s\n", boldT.Render("Task types"), dimT.Render(fmt.Sprintf("%d of %d sessions typed; filter with task:<id>", n, len(s.Rows))))
+			for _, x := range s.TaskStats {
+				status := ""
+				if !x.Certified {
+					status = dimT.Render(" draft")
+				}
+				fmt.Fprintf(&b, "  %5d  $%8.2f  %-24s%s\n", x.Sessions, x.Cost, parse.Truncate(x.Label+" ("+x.ID+")", 24), status)
+			}
+			for _, r := range s.Unclassified[:min(10, len(s.Unclassified))] {
+				fmt.Fprintf(&b, "  %s %s %s\n", dimT.Render("untyped"), r.S.Start.Local().Format("01-02"), r.S.Title)
+			}
+		}
 		if s.Shows("insights.failures") && len(s.Failures) > 0 {
 			b.WriteString("\n" + boldT.Render("Failing tool calls") + "\n")
 			for _, f := range s.Failures[:min(15, len(s.Failures))] {

@@ -1,0 +1,223 @@
+// Package task sorts sessions into task types: a small ontology in tasks.toml (next to
+// config.toml) that names each type, its synonyms, its broader type and the skills and projects
+// that mark it. Every result says which evidence decided it.
+package task
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/BurntSushi/toml"
+
+	"csviz/internal/link"
+	"csviz/internal/parse"
+)
+
+// Type is one kind of task. Label falls back to ID. Alt are synonyms matched as whole words in
+// the title and first prompts. Certified marks a type you reviewed; csviz's defaults are drafts.
+type Type struct {
+	ID        string   `toml:"id" json:"id"`
+	Label     string   `toml:"label" json:"label"`
+	Alt       []string `toml:"alt" json:"alt"`
+	Broader   string   `toml:"broader" json:"broader"`
+	Skills    []string `toml:"skills" json:"skills"`
+	Projects  []string `toml:"projects" json:"projects"`
+	Certified bool     `toml:"certified" json:"certified"`
+}
+
+type Set struct {
+	Types []Type `toml:"type"`
+	at    map[string]int
+}
+
+// Evidence weights. A type needs minScore, so one word deep in a prompt is not enough.
+const (
+	skillScore, projectScore, titleScore, promptScore = 3, 2, 2, 1
+	minScore                                          = 2
+	prompts                                           = 3 // later prompts are often pasted text
+)
+
+// Default is a generic draft set, used until tasks.toml exists.
+func Default() *Set {
+	s, _ := build([]Type{
+		{ID: "review", Label: "Review", Alt: []string{"review", "code review", "audit"}, Skills: []string{"code-review", "security-review", "review"}},
+		{ID: "debug", Label: "Debug", Alt: []string{"bug", "fix", "error", "failing", "broken", "debug", "crash"}},
+		{ID: "build", Label: "Build", Alt: []string{"build", "implement", "add", "feature", "create"}},
+		{ID: "refactor", Label: "Refactor", Alt: []string{"refactor", "clean up", "cleanup", "simplify", "rename"}, Skills: []string{"simplify"}},
+		{ID: "research", Label: "Research", Alt: []string{"research", "compare", "investigate", "evaluate", "explain", "why"}, Skills: []string{"deep-research"}},
+		{ID: "docs", Label: "Docs", Alt: []string{"docs", "readme", "documentation", "write up", "changelog"}},
+		{ID: "release", Label: "Release", Alt: []string{"release", "deploy", "ship", "publish"}},
+		{ID: "setup", Label: "Claude setup", Alt: []string{"skill", "hook", "plugin", "mcp", "claude md", "settings", "statusline"},
+			Skills: []string{"update-config", "skill-creator", "plugin-authoring", "init", "fewer-permission-prompts", "keybindings-help"}},
+	})
+	return s
+}
+
+// Load reads a tasks.toml. A missing file means Default; a bad one returns Default and the error.
+func Load(path string) (*Set, error) {
+	var f Set
+	if _, err := toml.DecodeFile(path, &f); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return Default(), nil
+		}
+		return Default(), fmt.Errorf("tasks %s: %w", path, err)
+	}
+	s, err := build(f.Types)
+	if err != nil {
+		return Default(), fmt.Errorf("tasks %s: %w", path, err)
+	}
+	return s, nil
+}
+
+func build(ts []Type) (*Set, error) {
+	s := &Set{Types: ts, at: map[string]int{}}
+	for i, t := range ts {
+		if t.ID == "" {
+			return nil, fmt.Errorf("type %d has no id", i+1)
+		}
+		if _, dup := s.at[t.ID]; dup {
+			return nil, fmt.Errorf("type %q is listed twice", t.ID)
+		}
+		s.at[t.ID] = i
+	}
+	for _, t := range ts {
+		seen := map[string]bool{t.ID: true}
+		for p := t.Broader; p != ""; p = ts[s.at[p]].Broader {
+			if _, ok := s.at[p]; !ok {
+				return nil, fmt.Errorf("type %q: broader type %q is not listed", t.ID, p)
+			}
+			if seen[p] {
+				return nil, fmt.Errorf("type %q: broader types loop through %q", t.ID, p)
+			}
+			seen[p] = true
+		}
+	}
+	return s, nil
+}
+
+// Result is a session's type. Primary is "" when nothing scored minScore. Also holds the other
+// types that scored it, strongest first. Why is the evidence for Primary.
+type Result struct {
+	Primary string   `json:"primary"`
+	Also    []string `json:"also"`
+	Why     []string `json:"why"`
+}
+
+func (s *Set) Classify(sess *parse.Session) Result {
+	title := link.Phrases(sess.Title)
+	var sb strings.Builder
+	for _, p := range sess.Prompts[:min(prompts, len(sess.Prompts))] {
+		sb.WriteString(p.Text + " ")
+	}
+	body := link.Phrases(sb.String())
+	proj := strings.ToLower(filepath.Base(filepath.FromSlash(sess.Project)))
+
+	type scored struct {
+		id    string
+		score int
+		why   []string
+	}
+	var hits []scored
+	for _, t := range s.Types {
+		h := scored{id: t.ID}
+		for _, k := range t.Skills {
+			if sess.UsesSkill(k) {
+				h.score += skillScore
+				h.why = append(h.why, "skill /"+strings.TrimPrefix(k, "/"))
+			}
+		}
+		for _, p := range t.Projects {
+			if strings.EqualFold(p, proj) || strings.EqualFold(p, sess.Project) {
+				h.score += projectScore
+				h.why = append(h.why, "project "+p)
+			}
+		}
+		for _, a := range t.Alt {
+			a = link.Normalize(a)
+			switch {
+			case a == "":
+			case title[a]:
+				h.score += titleScore
+				h.why = append(h.why, "title: "+a)
+			case body[a]:
+				h.score += promptScore
+				h.why = append(h.why, "prompt: "+a)
+			}
+		}
+		if h.score >= minScore {
+			hits = append(hits, h)
+		}
+	}
+	// stable: ties keep file order
+	slices.SortStableFunc(hits, func(a, b scored) int { return b.score - a.score })
+	var r Result
+	for i, h := range hits {
+		if i == 0 {
+			r.Primary, r.Why = h.id, h.why
+		} else {
+			r.Also = append(r.Also, h.id)
+		}
+	}
+	return r
+}
+
+// Ids is the result's types, then their broader types, each once: what a task filter matches.
+func (s *Set) Ids(r Result) []string {
+	if r.Primary == "" {
+		return nil
+	}
+	out := append([]string{r.Primary}, r.Also...)
+	for _, id := range out {
+		for p := s.broader(id); p != ""; p = s.broader(p) {
+			if !slices.Contains(out, p) {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+func (s *Set) broader(id string) string {
+	if i, ok := s.at[id]; ok {
+		return s.Types[i].Broader
+	}
+	return ""
+}
+
+// Label is the type's display name; "" for unclassified.
+func (s *Set) Label(id string) string {
+	if i, ok := s.at[id]; ok && s.Types[i].Label != "" {
+		return s.Types[i].Label
+	}
+	return id
+}
+
+// Stat is one type's share of the sessions, counted by primary type only.
+type Stat struct {
+	ID        string  `json:"id"`
+	Label     string  `json:"label"`
+	Broader   string  `json:"broader"`
+	Certified bool    `json:"certified"`
+	Sessions  int     `json:"sessions"`
+	Cost      float64 `json:"cost"`
+}
+
+// Stats lists every type, used or not, most sessions first, ties in file order.
+func (s *Set) Stats(ids []string, cost func(id string) float64, res map[string]Result) []Stat {
+	out := make([]Stat, len(s.Types))
+	for i, t := range s.Types {
+		out[i] = Stat{ID: t.ID, Label: s.Label(t.ID), Broader: t.Broader, Certified: t.Certified}
+	}
+	for _, id := range ids {
+		if i, ok := s.at[res[id].Primary]; ok {
+			out[i].Sessions++
+			out[i].Cost += cost(id)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Stat) int { return b.Sessions - a.Sessions })
+	return out
+}
