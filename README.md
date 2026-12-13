@@ -183,7 +183,8 @@ the title 2 and an `alt` word in the first 3 prompts 1. The type with the highes
 the score is 2 or more. Ties go to the type listed first. Other types that reached 2 show as "Also".
 csviz reads the file again on every import. A file it cannot read gives a warning and the defaults.
 
-**Editing types in csviz** (browser, desktop app, phone and Herdr mod): Settings → Task types lists every type with its skills, projects and
+**Editing types in csviz** (browser, desktop app, phone and Herdr mod; the terminal UI opens the
+file in your editor with `E`): Settings → Task types lists every type with its skills, projects and
 words. Open one to change its id, label, broader type, words, skills or projects, or to certify or
 delete it; **Add a type** starts a new one. **Save task types** checks the whole list first (ids are
 lower-case letters, digits, `-` and `_`; each broader type must exist) and saves nothing if one is
@@ -446,7 +447,9 @@ list connect sessions that share notes.
 `tab`/`shift+tab` switch view (the last one is Live), `/` filter (3+ letters also search prompts),
 `F`/`T` from and to date (Enter applies), `D` quick ranges, `x` clear the dates and the filter,
 `enter` open session, `esc` back, `1`-`9` open that note in your viewer, `R` resume the session in
-Claude Code, `r` import new sessions, `q` quit.
+Claude Code, `t` set the session's task type by hand (then a letter; `a` goes back to the rules),
+`E` edit `tasks.toml` in `$VISUAL` or `$EDITOR` (an edit that doesn't load is undone and kept as
+`tasks.toml.rejected`), `r` import new sessions, `q` quit.
 
 ## Develop
 

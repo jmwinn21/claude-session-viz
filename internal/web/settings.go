@@ -142,7 +142,7 @@ func saveSettings(m *model.Model, body map[string]json.RawMessage) error {
 			ts := make([]task.Type, len(v.Types))
 			for i, t := range v.Types {
 				ts[i] = task.Type{ID: strings.TrimSpace(t.ID), Label: strings.TrimSpace(t.Label), Broader: strings.TrimSpace(t.Broader), Certified: t.Certified,
-					Alt: words(t.Alt), Skills: words(t.Skills), Projects: words(t.Projects)}
+					Alt: task.Words(t.Alt), Skills: task.Words(t.Skills), Projects: task.Words(t.Projects)}
 			}
 			ov := map[string]string{}
 			for id, t := range cur.Overrides {
@@ -169,20 +169,7 @@ func saveSettings(m *model.Model, body map[string]json.RawMessage) error {
 			if json.Unmarshal(raw, &v) != nil || v.Session == "" {
 				return fmt.Errorf("task_override must be {session, type, add_words}")
 			}
-			cur, err := task.Load(model.TasksPath(m.ConfigPath))
-			if err != nil {
-				return fmt.Errorf("fix %s first: %v", config.Contract(model.TasksPath(m.ConfigPath)), err)
-			}
-			if v.Type != "" && !cur.Has(v.Type) {
-				return fmt.Errorf("no task type %q", v.Type)
-			}
-			cur.Override(v.Session, v.Type)
-			for i := range cur.Types {
-				if cur.Types[i].ID == v.Type {
-					cur.Types[i].Alt = words(append(cur.Types[i].Alt, v.Words...))
-				}
-			}
-			if err := task.Save(model.TasksPath(m.ConfigPath), cur.Types, cur.Overrides); err != nil {
+			if err := task.SetOverride(model.TasksPath(m.ConfigPath), v.Session, v.Type, v.Words); err != nil {
 				return err
 			}
 			tasks = true
@@ -296,17 +283,6 @@ func saveSettings(m *model.Model, body map[string]json.RawMessage) error {
 		return m.Refresh()
 	}
 	return nil
-}
-
-// words trims, lower-cases and de-duplicates a word list, dropping blanks.
-func words(in []string) []string {
-	out := []string{}
-	for _, w := range in {
-		if w = strings.ToLower(strings.TrimSpace(w)); w != "" && !slices.Contains(out, w) {
-			out = append(out, w)
-		}
-	}
-	return out
 }
 
 func d0(d []string) string {

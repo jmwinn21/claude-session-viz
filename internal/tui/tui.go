@@ -4,7 +4,9 @@ package tui
 import (
 	"cmp"
 	"fmt"
+	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -21,6 +23,7 @@ import (
 	"csviz/internal/model"
 	"csviz/internal/parse"
 	"csviz/internal/stats"
+	"csviz/internal/task"
 )
 
 var (
@@ -58,6 +61,7 @@ type ui struct {
 	status   string
 	applied  [2]string // from and to as last applied, so esc can undo an edit
 	preset   int       // the next quick range D applies, an index into presets
+	picking  bool      // t on a session: the next letter picks its task type
 }
 
 func Run(m *model.Model) error {
@@ -205,6 +209,9 @@ func (u *ui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			u.setContent()
 		}
 		return u, nil
+	case edited:
+		u.status = msg.status
+		return u, func() tea.Msg { return refreshed{u.m.Refresh()} }
 	case resumed:
 		u.status = "back from the resumed session"
 		if msg.err != nil {
@@ -237,7 +244,34 @@ func (u *ui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			u.reload()
 			return u, cmd
 		}
+		// ponytail: one letter per type, so past 25 types the later ones show as symbols; page it if that happens
+		if u.picking { // a: back to the rules, b on: the types in file order; anything else cancels
+			u.picking = false
+			s := u.m.Snap()
+			i := int(k[0]) - 'b'
+			if len(k) != 1 || i < -1 || i >= len(s.TaskSet.Types) {
+				u.setContent()
+				return u, nil
+			}
+			typ := ""
+			if i >= 0 {
+				typ = s.TaskSet.Types[i].ID
+			}
+			if err := task.SetOverride(model.TasksPath(u.m.ConfigPath), u.curID, typ, nil); err != nil {
+				u.status = "type not saved: " + err.Error()
+				u.setContent()
+				return u, nil
+			}
+			u.status = "task type saved"
+			return u, func() tea.Msg { return refreshed{u.m.Refresh()} }
+		}
 		switch {
+		case k == "t" && u.tab == 1 && u.m.Snap().Shows("sessions.task") && u.m.ConfigPath != "":
+			u.picking = true
+			u.setContent()
+			return u, nil
+		case k == "E" && u.m.ConfigPath != "":
+			return u, editTasks(model.TasksPath(u.m.ConfigPath))
 		case k == "q" || k == "ctrl+c":
 			return u, tea.Quit
 		case k == "tab" || k == "shift+tab":
@@ -352,7 +386,7 @@ func (u *ui) View() string {
 			body = heatmap(snap) + body
 		}
 	}
-	help := "tab: switch  /: filter (3+ letters search prompts too)  F/T: from/to date  D: quick ranges  x: clear filters  enter: open  esc: back  1-9: open note  R: resume in its harness  r: refresh  q: quit"
+	help := "tab: switch  /: filter (3+ letters search prompts too)  F/T: from/to date  D: quick ranges  x: clear filters  enter: open  esc: back  1-9: open note  R: resume in its harness  t: set task type  E: edit task types  r: refresh  q: quit"
 	return lipgloss.JoinHorizontal(lipgloss.Top, tabs...) + "\n" + body + "\n" + dimT.Render(u.status+"   "+help)
 }
 
@@ -401,6 +435,22 @@ func (u *ui) renderSession(s *model.Snap) string {
 			b.WriteString(boldT.Render("Task") + dimT.Render(" none matched") + "\n")
 		} else {
 			b.WriteString(boldT.Render("Task") + " " + s.TaskSet.Label(tr.Primary) + dimT.Render(" ("+strings.Join(tr.Why, ", ")+")") + "\n")
+		}
+		if tr.ByHand {
+			auto := "no type"
+			if tr.Auto != "" {
+				auto = s.TaskSet.Label(tr.Auto) + " (" + strings.Join(tr.AutoWhy, ", ") + ")"
+			}
+			b.WriteString(dimT.Render("  the rules said: "+auto) + "\n")
+		}
+		if u.picking {
+			opts := []string{"a by the rules"}
+			for i, t := range s.TaskSet.Types {
+				opts = append(opts, fmt.Sprintf("%c %s", 'b'+i, s.TaskSet.Label(t.ID)))
+			}
+			b.WriteString(boldT.Render("  Set the type: ") + strings.Join(opts, "   ") + dimT.Render("   (other key: cancel)") + "\n")
+		} else {
+			b.WriteString(dimT.Render("  t: set the type by hand   E: edit the task types") + "\n")
 		}
 	}
 	b.WriteString(boldT.Render("Vault notes") + "\n")
@@ -661,4 +711,43 @@ func fmtTok(n int64) string {
 		return fmt.Sprintf("%dk", n/1000)
 	}
 	return fmt.Sprint(n)
+}
+
+type edited struct{ status string }
+
+// editTasks opens tasks.toml in $VISUAL or $EDITOR (the defaults first, when there is no file).
+// An edit that no longer loads is undone: the previous file comes back and the edit is kept as
+// tasks.toml.rejected. A good edit keeps the previous file as tasks.toml.bak.
+func editTasks(path string) tea.Cmd {
+	if _, err := os.Stat(path); err != nil {
+		if err := task.Save(path, task.Default().Types, nil); err != nil {
+			return func() tea.Msg { return edited{"could not create " + path + ": " + err.Error()} }
+		}
+	}
+	prev, err := os.ReadFile(path)
+	if err != nil {
+		return func() tea.Msg { return edited{err.Error()} }
+	}
+	ed := strings.Fields(cmp.Or(os.Getenv("VISUAL"), os.Getenv("EDITOR"), map[bool]string{true: "notepad", false: "vi"}[runtime.GOOS == "windows"]))
+	return tea.ExecProcess(exec.Command(ed[0], append(ed[1:], path)...), func(err error) tea.Msg {
+		if err != nil {
+			return edited{"editor: " + err.Error()}
+		}
+		return edited{checkEdit(path, prev)}
+	})
+}
+
+// checkEdit keeps a tasks.toml edit that loads (prev goes to .bak) and undoes one that doesn't.
+func checkEdit(path string, prev []byte) string {
+	now, _ := os.ReadFile(path)
+	if string(now) == string(prev) {
+		return "task types unchanged"
+	}
+	if _, err := task.Load(path); err != nil {
+		os.WriteFile(path+".rejected", now, 0o644)
+		os.WriteFile(path, prev, 0o644)
+		return err.Error() + "; previous file restored, your edit is in tasks.toml.rejected"
+	}
+	os.WriteFile(path+".bak", prev, 0o644)
+	return "task types saved"
 }

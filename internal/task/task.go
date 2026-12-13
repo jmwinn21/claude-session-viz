@@ -125,6 +125,36 @@ func Save(path string, ts []Type, overrides map[string]string) error {
 // Has says whether the type id is listed.
 func (s *Set) Has(id string) bool { _, ok := s.at[id]; return ok }
 
+// SetOverride sets one session's type by hand in the tasks.toml at path ("" = back to the rules)
+// and adds words to that type's alt, so the rules find similar sessions.
+func SetOverride(path, session, typ string, words []string) error {
+	s, err := Load(path)
+	if err != nil {
+		return fmt.Errorf("fix %s first: %v", path, err)
+	}
+	if typ != "" && !s.Has(typ) {
+		return fmt.Errorf("no task type %q", typ)
+	}
+	s.Override(session, typ)
+	for i := range s.Types {
+		if s.Types[i].ID == typ {
+			s.Types[i].Alt = Words(append(s.Types[i].Alt, words...))
+		}
+	}
+	return Save(path, s.Types, s.Overrides)
+}
+
+// Words trims, lower-cases and de-duplicates a word list, dropping blanks.
+func Words(in []string) []string {
+	out := []string{}
+	for _, w := range in {
+		if w = strings.ToLower(strings.TrimSpace(w)); w != "" && !slices.Contains(out, w) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
 // Override sets session id's type by hand; "" goes back to Classify.
 func (s *Set) Override(id, typ string) {
 	if typ == "" {
