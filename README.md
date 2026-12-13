@@ -82,7 +82,8 @@ csviz digest                # write a note of the last 7 days' sessions into <fi
 
 The desktop window and `serve` open at once and fill in when the import finishes. Every front end
 has these views (the terminal UI has all but Note, Explore, Insights, Graph and Settings, and shows
-Insights inside Tools; the Herdr mod all but Note):
+Insights inside Tools; the Herdr mod all but Note). On a narrow screen the browser view becomes the
+phone layout: tabs in a bottom bar, dates under **Dates** at the top, sessions as cards.
 
 - **Sessions:** an activity heatmap and every session, newest first, with its task type, the model
   that cost the most, the skills it ran and a tag for sessions not from Claude Code. Filter by title,
@@ -270,7 +271,10 @@ tailscale serve --bg --https=443 http://127.0.0.1:8765         # https://<host>.
 ```
 
 On the phone (Tailscale installed and on), open `https://<host>.<tailnet>.ts.net` — the startup
-message prints the exact name — and use "Add to Home Screen". Only your Tailnet can reach it;
+message prints the exact name — and use "Add to Home Screen". csviz is a small PWA: it installs
+like an app (its own icon, full screen, the interface cached for instant opens) and adapts to the
+phone — the views move to a bottom tab bar, the date range sits under **Dates**, and sessions show
+as cards. Only your Tailnet can reach it;
 `tailscale serve --reset` takes it down. Without Tailscale, `csviz serve --addr 0.0.0.0:8765`
 works on a trusted LAN, but set a token first, and serve again to apply it:
 

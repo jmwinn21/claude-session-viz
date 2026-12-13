@@ -37,7 +37,8 @@ Try changes against a scratch archive so the real one is untouched:
 | `internal/diag` | Diagnostic logs by category (`debug` in config.toml) to `csviz.log` next to the archive; never stderr, the TUI owns it |
 | `internal/osopen` | Opens URIs, and notes with the viewer from Settings (`Note`): Obsidian, system app or a `{path}` command, no shell |
 | `internal/tui` | Bubble Tea UI |
-| `internal/web` | HTTP API (`/api/*`) plus the embedded browser/desktop UI in `assets/`. `settings.go` validates and saves Settings (`GET`/`POST /api/settings`). `features.go` lists every view and section Settings can hide (`hide` in config.toml); a new one gets an id there and an `on(id)` / `Shows(id)` check in every front end. `auth.go` (`Protect`) gates `csviz serve` with the config `token`; `csviz json` stays unguarded |
+| `internal/web` | HTTP API (`/api/*`) plus the embedded browser/desktop UI in `assets/`. `settings.go` validates and saves Settings (`GET`/`POST /api/settings`). `features.go` lists every view and section Settings can hide (`hide` in config.toml); a new one gets an id there and an `on(id)` / `Shows(id)` check in every front end. `auth.go` (`Protect`) gates `csviz serve` with the config `token`; `csviz json` stays unguarded. The UI is also the phone PWA: `manifest.webmanifest`, `sw.js` (cache-first shell; bump `CACHE` when shell assets change), `icon-*.png` (from `make icons`) |
+| `tools/genicons` | Draws the PWA icons (rounded square, heatmap strip) with the stdlib image package; `make icons` regenerates them |
 | `herdr/csviz` | Herdr mod (JS, GPUI elements, no DOM). Reads data with `csviz json /api/...` and saves settings with `csviz set JSON` |
 | `herdr/graph_test.go` | Render-cost check for the mod: runs `testdata/graphcheck` (a made-up graph) through `herdr-app check` |
 
@@ -51,6 +52,10 @@ Vault indexing and topic matching, with timings and known weaknesses: [docs/inde
   app and Herdr mod all read them. Change a shape, update every reader.
 - **Web assets are vendored and embedded** (`sigma` + `graphology` for the graph, the font). No CDN,
   no build step. Rebuild the binary to see asset changes.
+- **The phone layout is CSS on the same DOM:** `#tabs` and `#rangedrop` are `display: contents` on
+  the desktop rail and fixed bars at ≤860px, so keep their ids and the `.mi`/`.c-*` cell classes in
+  `drawSessions` matching `style.css`; the session card's meta line is the `.mline` span (hidden on
+  desktop). `#sessions tbody` must stay `minmax(0, 1fr)` or path-like titles widen the page.
 - **Linking changes must not change links by accident.** Before and after, run
   `csviz json /api/graph` and compare the element sets (docs/indexing.md, section 7).
 - **`/api/live` and `/api/log` need no snapshot** (`web.NoSnap`), so `csviz json` skips the import for

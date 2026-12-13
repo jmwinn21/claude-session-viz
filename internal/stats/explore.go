@@ -24,6 +24,9 @@ func allTurns(s *parse.Session) []parse.Turn {
 }
 
 func turnCost(t parse.Turn, prices map[string]config.Price) float64 {
+	if _, ok := prices[t.Model]; !ok && t.Cost > 0 {
+		return t.Cost // unpriced model: what the harness reported (see Rows)
+	}
 	c, _ := Cost(map[string]parse.Usage{t.Model: t.Usage}, prices)
 	return c
 }

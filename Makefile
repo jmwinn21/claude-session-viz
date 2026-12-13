@@ -1,4 +1,4 @@
-.PHONY: tui app test mod install windows
+.PHONY: tui app test mod install windows icons
 tui:  ## static binary, any OS, no desktop window
 	CGO_ENABLED=0 go build -o bin/csviz ./cmd/csviz
 app:  ## desktop build; Linux needs gtk3 + webkit2gtk-4.1 (on macOS/Windows drop webkit2_41)
@@ -14,6 +14,10 @@ install:
 	@echo "installed $(BINDIR)/csviz"
 test:
 	go test ./...
+
+# App icons for the PWA (internal/web/assets/icon-*.png), embedded into the binary
+icons:
+	go run ./tools/genicons internal/web/assets
 
 # Windows, cross-built from any OS (no cgo; the window uses WebView2, built into Windows 10 and 11):
 # csviz.exe for the terminal (tui, serve, json, app) and csviz-app.exe, which opens the window with no console.

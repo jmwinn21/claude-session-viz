@@ -2,32 +2,44 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>csviz</title>
 <link rel="stylesheet" href="style.css">
-<link rel="icon" href="data:,">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#eef1f4">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1c2027">
 </head>
 <body>
 <nav>
   <b class="brand">csviz</b>
-  <div id="range" role="group" aria-label="Date range for every view but Live and Session">
-    <label>From <input type="date" id="from"></label>
-    <label>To <input type="date" id="to"></label>
-    <div id="presets" role="group" aria-label="Quick ranges"><button data-days="7">7d</button><button data-days="30">30d</button><button data-days="90">90d</button><button data-days="month">This month</button></div>
-    <button id="clear" title="Clear the dates and the search filters">Clear filters</button>
+  <details id="rangedrop" open>
+    <summary>Dates</summary>
+    <div id="range" role="group" aria-label="Date range for every view but Live and Session">
+      <label>From <input type="date" id="from"></label>
+      <label>To <input type="date" id="to"></label>
+      <div id="presets" role="group" aria-label="Quick ranges"><button data-days="7">7d</button><button data-days="30">30d</button><button data-days="90">90d</button><button data-days="month">This month</button></div>
+      <button id="clear" title="Clear the dates and the search filters">Clear filters</button>
+    </div>
+  </details>
+  <div id="tabs">
+    <button data-tab="overview" class="on">Sessions</button>
+    <button data-tab="session">Session</button>
+    <button data-tab="note">Note</button>
+    <button data-tab="live">Live</button>
+    <button data-tab="cost">Cost</button>
+    <button data-tab="tools">Tools</button>
+    <button data-tab="explore">Explore</button>
+    <button data-tab="insights">Insights</button>
+    <button data-tab="graph">Graph</button>
+    <button data-tab="settings">Settings</button>
   </div>
-  <button data-tab="overview" class="on">Sessions</button>
-  <button data-tab="session">Session</button>
-  <button data-tab="note">Note</button>
-  <button data-tab="live">Live</button>
-  <button data-tab="cost">Cost</button>
-  <button data-tab="tools">Tools</button>
-  <button data-tab="explore">Explore</button>
-  <button data-tab="insights">Insights</button>
-  <button data-tab="graph">Graph</button>
-  <button data-tab="settings">Settings</button>
   <div id="status">Loading sessions…</div>
-  <button id="refresh">Import new sessions</button>
+  <button id="refresh"><span class="long">Import new sessions</span><span class="short">Import</span></button>
 </nav>
 <main>
   <section id="overview">
@@ -71,5 +83,6 @@
 <script src="graphology-library.min.js"></script>
 <script src="sigma.min.js"></script>
 <script src="app.js"></script>
+<script>if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js');</script>
 </body>
 </html>

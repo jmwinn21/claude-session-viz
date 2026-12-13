@@ -25,12 +25,14 @@ function applyNav() {
   document.documentElement.classList.toggle('press', on('ui.press'));
 }
 
+const phone = () => matchMedia('(max-width: 860px)').matches;
 function show(tab) {
   document.querySelectorAll('nav [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   document.querySelectorAll('main > section').forEach(s => (s.hidden = s.id !== tab));
   if (tab === 'graph') drawGraph();
   if (tab === 'live') pollLive();
   if (tab === 'settings') drawLog();
+  if (phone()) document.querySelector(`nav [data-tab="${tab}"]`)?.scrollIntoView({ block: 'nearest', inline: 'center' });
 }
 document.querySelectorAll('nav [data-tab]').forEach(b => (b.onclick = () => show(b.dataset.tab)));
 
@@ -94,18 +96,21 @@ async function load1() {
   if (curNote) openNote(curNote, true);
 }
 
+// On phones the date range lives in a "Dates" panel; close it once a choice applies.
+const closeRange = () => { if (phone()) $('#rangedrop').open = false; };
+if (phone()) $('#rangedrop').open = false;
 // The header's dates apply to every view but Live and Session; Clear also empties the search boxes.
-$('#from').onchange = $('#to').onchange = () => { hitsFor = ''; load(); };
+$('#from').onchange = $('#to').onchange = () => { hitsFor = ''; closeRange(); load(); };
 // presetFrom: the From date of a quick range, "month" or a number of days ending today
 const presetFrom = v => { const d = new Date(); if (v === 'month') d.setDate(1); else d.setDate(d.getDate() - +v + 1); return d.toLocaleDateString('sv'); };
-$('#presets').onclick = e => { const b = e.target.closest('[data-days]'); if (!b) return; $('#from').value = presetFrom(b.dataset.days); $('#to').value = ''; hitsFor = ''; load(); };
+$('#presets').onclick = e => { const b = e.target.closest('[data-days]'); if (!b) return; $('#from').value = presetFrom(b.dataset.days); $('#to').value = ''; hitsFor = ''; closeRange(); load(); };
 // range.url: a link with #from=…&to=… opens on those dates
 function fromHash() { const h = new URLSearchParams(location.hash.slice(1)); $('#from').value = h.get('from') || ''; $('#to').value = h.get('to') || ''; }
 fromHash();
 addEventListener('hashchange', () => { fromHash(); hitsFor = ''; load(); });
 $('#clear').onclick = () => {
   for (const id of ['#from', '#to', '#q', '#proj', '#gq']) $(id).value = '';
-  hitsFor = ''; rowLimit = 200; load();
+  hitsFor = ''; rowLimit = 200; closeRange(); load();
 };
 
 function drawHeatmap(byDay) {
@@ -140,9 +145,12 @@ function drawSessions() {
   const rows = sessions.filter(s => (!p || s.project === p) && (!q || inPrompts[s.id] || `${s.title} ${s.project} ${s.start} ${s.model} ${s.harness} ${HARNESS[s.harness] || ''} ${(s.skills || []).join(' ')} ${s.task} ${(s.tasks || []).map(k => 'task:' + k).join(' ')}`.toLowerCase().includes(q)));
   if (!rows.length) { $('#sessions').innerHTML = '<tr><td class="dim">No sessions match. Clear the filter to see all.</td></tr>'; return; }
   const mcol = on('sessions.model'), tcol = on('sessions.task');
+  // mline: the mobile card's meta line (CSS hides it on the desktop table)
+  const mline = s => [base(s.project), tcol && s.task ? s.task : '', mcol ? shortModel(s.model) : '', dur(s.durationSec),
+    `${s.tools} tool${s.tools === 1 ? '' : 's'}${s.errors ? `, ${s.errors} failed` : ''}`, s.notes ? `${s.notes} notes` : ''].filter(Boolean).join(' · ');
   $('#sessions').innerHTML = `<thead><tr><th>Start</th><th>Project</th><th>Title</th>${tcol ? `<th title="${esc(SHELP.task)}">Task</th>` : ''}${mcol ? '<th>Model</th>' : ''}<th class="num">Duration</th><th class="num">Cost</th><th class="num">Tools</th><th class="num">Notes</th></tr></thead><tbody>` +
-    rows.slice(0, rowLimit).map(s => `<tr data-id="${esc(s.id)}"><td>${esc(s.start)}</td><td>${esc(base(s.project))}</td><td>${esc(s.title)}${s.archived ? ' <span class="tag">archived</span>' : ''}${harnessTag(s.harness)}${mcol ? skillTags(s.skills) : ''}${(inPrompts[s.id] || []).map(t => `<small class="snip">${esc(t)}</small>`).join('')}</td>${tcol ? `<td>${esc(s.task)}</td>` : ''}${mcol ? `<td>${esc(shortModel(s.model))}</td>` : ''}` +
-      `<td class="num">${dur(s.durationSec)}</td><td class="num">${usd(s.cost)}</td><td class="num">${s.tools}${s.errors ? ` <span class="err">${s.errors} failed</span>` : ''}</td><td class="num">${s.notes || ''}</td></tr>`).join('') +
+    rows.slice(0, rowLimit).map(s => `<tr data-id="${esc(s.id)}"><td class="c-start">${esc(s.start)}</td><td class="mi">${esc(base(s.project))}</td><td class="c-title">${esc(s.title)}${s.archived ? ' <span class="tag">archived</span>' : ''}${harnessTag(s.harness)}${mcol ? skillTags(s.skills) : ''}<small class="mline">${esc(mline(s))}</small>${(inPrompts[s.id] || []).map(t => `<small class="snip">${esc(t)}</small>`).join('')}</td>${tcol ? `<td class="mi">${esc(s.task)}</td>` : ''}${mcol ? `<td class="mi">${esc(shortModel(s.model))}</td>` : ''}` +
+      `<td class="num mi">${dur(s.durationSec)}</td><td class="num c-cost">${usd(s.cost)}</td><td class="num mi">${s.tools}${s.errors ? ` <span class="err">${s.errors} failed</span>` : ''}</td><td class="num mi">${s.notes || ''}</td></tr>`).join('') +
     (rows.length > rowLimit ? `<tr><td colspan="9"><button class="btn link" id="more">Show the next ${Math.min(500, rows.length - rowLimit)} of ${rows.length - rowLimit} more sessions</button></td></tr>` : '') + '</tbody>';
   if ($('#more')) $('#more').onclick = e => { e.stopPropagation(); rowLimit += 500; drawSessions(); };
 }
@@ -238,7 +246,7 @@ async function openSession(id) {
     ${on('session.context') ? contextChart(d.session.Turns || [], d.turnCost || []) : ''}
     ${on('session.replay') ? `<p class="replay"><label title="${esc(SHELP.replay)}">Replay <input type="range" id="rslider" min="0" max="1000" value="1000" aria-label="Replay the session up to a point in time"></label> <span id="rlabel" class="dim" title="${esc(SHELP.turns)}">Whole session</span></p>` : ''}
     <div class="cols"><div><label title="${esc(SHELP.tools)}"><input type="checkbox" id="showtools"> Show tool calls (${(d.session.Tools || []).length})</label>${timeline(d.session, d.promptCost)}</div>
-    <aside>${on('sessions.task') ? `<h3 title="${esc(SHELP.task)}">Task</h3><p>${d.task.why.length ? `${esc(d.task.label)} <small class="dim">${d.task.why.map(esc).join(', ')}</small>${d.task.also.length ? `<br><small class="dim">Also: ${d.task.also.map(esc).join(', ')}</small>` : ''}` : '<span class="dim">No task type matched</span>'}</p>` : ''}<h3 title="${esc(SHELP.notes)}">Vault notes</h3><ul>${notes}</ul>${on('session.related') ? `<h3 title="${esc(SHELP.topics)}">Topics</h3><p>${topics}</p><h3 title="${esc(SHELP.relatedSessions)}">Related sessions</h3><ul>${related}</ul>` : ''}</aside></div>`;
+    <aside>${on('sessions.task') ? `<h3 title="${esc(SHELP.task)}">Task</h3><p>${(d.task.why || []).length ? `${esc(d.task.label)} <small class="dim">${(d.task.why || []).map(esc).join(', ')}</small>${(d.task.also || []).length ? `<br><small class="dim">Also: ${(d.task.also || []).map(esc).join(', ')}</small>` : ''}` : '<span class="dim">No task type matched</span>'}</p>` : ''}<h3 title="${esc(SHELP.notes)}">Vault notes</h3><ul>${notes}</ul>${on('session.related') ? `<h3 title="${esc(SHELP.topics)}">Topics</h3><p>${topics}</p><h3 title="${esc(SHELP.relatedSessions)}">Related sessions</h3><ul>${related}</ul>` : ''}</aside></div>`;
   if ($('#rslider')) $('#rslider').oninput = e => replay(d, +e.target.value);
   $('#rcopy').onclick = () => copy(d.resume, $('#rcopy'));
   $('#showtools').onchange = e => $('#session').classList.toggle('tools', e.target.checked);
@@ -548,7 +556,10 @@ function buildFilters() {
 
 $('#refresh').onclick = async () => {
   $('#status').textContent = 'Importing new sessions…';
-  try { await api('/api/refresh', { method: 'POST' }); await load(); } catch (e) { $('#status').textContent = 'Refresh failed: ' + e.message; }
+  const short = $('#refresh .short'); // mobile shows only this; the status line is hidden there
+  if (short) short.textContent = 'Importing…';
+  try { await api('/api/refresh', { method: 'POST' }); await load(); if (short) { short.textContent = 'Imported ✓'; setTimeout(() => (short.textContent = 'Import'), 2000); } }
+  catch (e) { $('#status').textContent = 'Refresh failed: ' + e.message; if (short) short.textContent = 'Failed'; }
 };
 
 // Settings live in config.toml, so every front end and machine shares them. The last theme is
