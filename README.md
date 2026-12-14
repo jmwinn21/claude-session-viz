@@ -208,6 +208,11 @@ view still shows what the rules found. The `[overrides]` table holds these, sess
 An override naming a type that no longer exists is ignored. When csviz saves the file, it keeps the
 previous version as `tasks.toml.bak`; comments in the file are not kept.
 
+To share task types between machines, keep `tasks.toml` in a synced folder (Syncthing, Dropbox)
+and link it into each machine's config folder, for example
+`ln -s ~/Sync/csviz/tasks.toml ~/.config/csviz/tasks.toml`. csviz saves through the link, so it stays
+a link. Two machines saving at the same moment leave a sync conflict copy to merge by hand.
+
 ### Hiding sessions from a skill
 
 Sessions that ran a listed skill or slash command (for example a scheduled `/daily-brief`) are left

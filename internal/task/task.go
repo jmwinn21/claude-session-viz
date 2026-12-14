@@ -105,6 +105,9 @@ func Save(path string, ts []Type, overrides map[string]string) error {
 		}
 	}
 	s.Overrides = overrides
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real // a linked tasks.toml (shared through a synced folder) stays a link
+	}
 	if old, err := os.ReadFile(path); err == nil {
 		if err := os.WriteFile(path+".bak", old, 0o644); err != nil {
 			return err

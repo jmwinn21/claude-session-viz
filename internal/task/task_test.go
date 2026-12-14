@@ -173,4 +173,12 @@ func TestOverrideAndSave(t *testing.T) {
 	if set, err = Load(p); err != nil || len(set.Overrides) != 0 {
 		t.Fatalf("override to a gone type kept: %v %v", set.Overrides, err)
 	}
+	link := filepath.Join(t.TempDir(), "tasks.toml")
+	os.Symlink(p, link)
+	if err := Save(link, set.Types, nil); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Lstat(link); fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("saving through a link replaced the link with a file")
+	}
 }
