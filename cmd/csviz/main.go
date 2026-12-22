@@ -63,7 +63,8 @@ func main() {
        csviz json API_PATH...                      print API responses, e.g. /api/sessions
        csviz set JSON                              change settings, e.g. '{"ignore_skills":["daily-brief"]}'
        csviz open NOTE_ID                          open a note (id from /api/session) with the viewer from Settings
-       csviz digest [--days 7] [--out PATH|-]      write a note of recent sessions to <first vault>/csviz/`)
+       csviz digest [--days 7] [--out PATH|-]      write a note of recent sessions to <first vault>/csviz/
+       csviz note SESSION_ID [--out PATH|-]        write one session as a note to <first vault>/csviz/sessions/`)
 		fs.PrintDefaults()
 	}
 	cfgPath := fs.String("config", config.DefaultPath(), "config file")
@@ -72,7 +73,7 @@ func main() {
 	reset := fs.Bool("reset-store", false, "rebuild a store written by an incompatible csviz version")
 	addr := fs.String("addr", "127.0.0.1:8765", "listen address for serve")
 	days := fs.Int("days", 7, "digest: days to cover, ending today")
-	out := fs.String("out", "", "digest: file or folder to write (- prints it); default <first vault>/csviz/")
+	out := fs.String("out", "", "digest, note: file or folder to write (- prints it); default <first vault>/csviz/")
 	var vaults multi
 	fs.Var(&vaults, "vault", "Obsidian vault path; repeatable; replaces config vaults")
 	var pos []string // positional words; flags may come before or after them
@@ -147,6 +148,8 @@ func main() {
 		err = post(m, "/api/open", string(b))
 	case "digest":
 		err = digest(m, cfg.Vaults, *days, *out)
+	case "note":
+		err = sessionNote(m, strings.Join(pos, " "), *out)
 	case "serve":
 		host, _, _ := net.SplitHostPort(*addr)
 		loopback := host == "" || host == "127.0.0.1" || host == "::1" || host == "localhost"

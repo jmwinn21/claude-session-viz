@@ -23,7 +23,7 @@ Try changes against a scratch archive so the real one is untouched:
 
 | Path | What it does |
 |---|---|
-| `cmd/csviz` | CLI entry: `tui`, `app`, `serve`, `vault`, `json`, `set`, `digest`. `desktop.go` / `nodesktop.go` switch on the `desktop` build tag |
+| `cmd/csviz` | CLI entry: `tui`, `app`, `serve`, `vault`, `json`, `set`, `digest`, `note` (one session as a vault note: `model.SaveSessionNote`, also `POST /api/session-note`). `desktop.go` / `nodesktop.go` switch on the `desktop` build tag |
 | `internal/parse` | Claude Code JSONL transcript parser: prompts, tool calls, usage, subagents, skills; plus the shared `Summarize`/`Paths`/`CanonicalTool` helpers every harness uses. Bump `parse.Version` when a Session gains data or any harness's parsing changes, so the store re-reads every transcript once |
 | `internal/harness` | The harness sources (Claude Code, OpenCode, pi) behind one `Source` interface (Scan/Recent/Load, store-key Prefix, Path). `Sources(cfg)` auto-detects from the config ("" standard location, "off", or a path); Claude is skipped when its folder is missing. OpenCode reads `opencode.db` with modernc (no cgo; close it after a scan round). pi subagents are plain sessions of their own |
 | `internal/store` | SQLite archive (modernc, no cgo): sessions, plus parsed vault notes (`notes.go`) so a new process starts incremental. `Sync(src)` imports one harness source and archives only keys with that source's `Prefix`, so a harness that is off loses no rows. Several csviz processes may share one file: keep WAL, `busy_timeout` and `_txlock=immediate` |

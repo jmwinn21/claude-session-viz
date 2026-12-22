@@ -183,6 +183,7 @@ export default class Csviz extends View {
   openSession(id, cx) {
     this.tab = "Session";
     this.detail = null;
+    this.noteNotice = "";
     this.tl = { limit: 150, open: new Set(), tools: false, replay: 1, // replay: 0..1 of the session's time span
       showTools: (cx) => { this.tl.tools = !this.tl.tools; cx.notify(); },
       toggle: (id, cx) => { this.tl.open.has(id) ? this.tl.open.delete(id) : this.tl.open.add(id); cx.notify(); },
@@ -272,6 +273,17 @@ export default class Csviz extends View {
       catch (e) { this.taskNotice = "Not saved: " + String(e.message).replace(/^csviz: /, ""); }
       this.load(cx);
       this.openSession(id, cx);
+    });
+  }
+
+  // saveNote writes the open session as a note in the first vault (csviz note ID).
+  saveNote(id, cx) {
+    this.noteNotice = "Saving…";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try { this.noteNotice = "Saved: " + (await this.csviz(["note", id])).trim().replace(/^wrote /, ""); }
+      catch (e) { this.noteNotice = "Not saved: " + String(e.message).replace(/^csviz: /, ""); }
+      cx.notify();
     });
   }
 
@@ -374,6 +386,8 @@ export default class Csviz extends View {
     const sm = d.summary, s = d.session;
     const side = v_flex().w(280).flex_none().gap(6).children([
       btn("resume", "Resume in a new tab", true, () => run("tab.new", { name: sm.title.slice(0, 30), folder: s.Project, argv: d.resumeArgv || ["claude", "--resume", s.ID] })).tooltip("Open a Herdr tab in the session's folder running its harness's resume command, to carry on where it stopped"),
+      btn("savenote", "Save as a vault note", false, (_e, cx) => this.saveNote(sm.id, cx)).tooltip("Write this session (prompts with their cost, task type, linked notes) as a Markdown note in your first vault's csviz/sessions folder"),
+      this.noteNotice ? div().text_size(11).text_color(t.muted).child(this.noteNotice) : null,
       on("view.explore") && on("explore.compare") ? btn("cmp-add", this.cmp.includes(sm.id) ? "In compare" : `Compare (${this.cmp.length}/2)`, this.cmp.includes(sm.id), (_e, cx) => this.addCompare(sm.id, cx)).tooltip("Pick two sessions to see side by side on the Explore tab") : null,
       ...(on("sessions.task") ? [head3("Task", SHELP.task), d.task?.why?.length
         ? v_flex().children([div().child(d.task.label), div().text_size(11).text_color(t.dim).child(d.task.why.join(", ")),

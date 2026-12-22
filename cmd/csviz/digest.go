@@ -43,3 +43,21 @@ func digest(m *model.Model, vaults []string, days int, out string) error {
 	fmt.Println("wrote", out)
 	return nil
 }
+
+// sessionNote writes one session as a note (or prints it with --out -).
+func sessionNote(m *model.Model, id, out string) error {
+	if out == "-" {
+		_, text, ok := m.Snap().SessionNote(id)
+		if !ok {
+			return fmt.Errorf("no such session: %q (ids are in csviz json /api/sessions)", id)
+		}
+		fmt.Print(text)
+		return nil
+	}
+	path, err := m.SaveSessionNote(id, out)
+	if err != nil {
+		return err
+	}
+	fmt.Println("wrote", path)
+	return nil
+}

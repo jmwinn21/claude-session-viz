@@ -78,6 +78,7 @@ csviz json /api/sessions    # print API data as JSON, for scripts
 csviz set '{"theme":"dark"}'  # change settings (keys: theme, palette, font, vaults, ignore_skills, projects, opencode, pi, token, peers, share, viewer, viewer_cmd, debug, hide)
 csviz open NOTE_ID          # open a note (id from /api/session or /api/graph) with your viewer
 csviz digest                # write a note of the last 7 days' sessions into <first vault>/csviz/
+csviz note SESSION_ID       # write one session as a note into <first vault>/csviz/sessions/
 ```
 
 The desktop window and `serve` open at once and fill in when the import finishes. Every front end
@@ -239,6 +240,12 @@ runs. Presets: `code {path}`, `$TERMINAL -e nvim {path}`, `emacsclient -n {path}
 DATE.md`: totals, cost per project, each session with the notes it touched as `[[wikilinks]]`,
 and the most expensive prompts. Rerun the same day and it replaces the note. `--days 30` covers
 more, `--out PATH` writes elsewhere, `--out -` prints it. Schedule it with cron or Task Scheduler.
+
+One session gets a note of its own with **Save as a vault note** in the Session view (desktop,
+browser, Herdr), `N` in the TUI or `csviz note SESSION_ID`: its cost, task type, each prompt with
+what it cost and the notes it touched or matched as `[[wikilinks]]`, in
+`<first vault>/csviz/sessions/DATE TITLE.md`. Saving it again replaces the note. `--out` works as
+for the digest.
 
 ### Diagnostic logs
 
@@ -454,7 +461,7 @@ list connect sessions that share notes.
 `tab`/`shift+tab` switch view (the last one is Live), `/` filter (3+ letters also search prompts),
 `F`/`T` from and to date (Enter applies), `D` quick ranges, `x` clear the dates and the filter,
 `enter` open session, `esc` back, `1`-`9` open that note in your viewer, `R` resume the session in
-Claude Code, `t` set the session's task type by hand (then a letter; `a` goes back to the rules),
+Claude Code, `N` save the session as a vault note, `t` set the session's task type by hand (then a letter; `a` goes back to the rules),
 `E` edit `tasks.toml` in `$VISUAL` or `$EDITOR` (an edit that doesn't load is undone and kept as
 `tasks.toml.rejected`), `r` import new sessions, `q` quit.
 

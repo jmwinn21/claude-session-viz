@@ -349,6 +349,20 @@ func Handler(m *model.Model) http.Handler {
 		}
 		writeJSON(w, true)
 	})
+	// Writes one session as a Markdown note into the first vault (csviz/sessions/) and says where.
+	mux.HandleFunc("POST /api/session-note", func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ ID string }
+		if r.Header.Get("Content-Type") != "application/json" || json.NewDecoder(r.Body).Decode(&body) != nil {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		path, err := m.SaveSessionNote(body.ID, "")
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, map[string]string{"path": path})
+	})
 	return logged(mux)
 }
 

@@ -262,7 +262,7 @@ async function openSession(id) {
   const topics = (d.topics || []).map(t => `<span class="tag">${esc(t)}</span>`).join(' ') || '<span class="dim">None</span>';
   $('#session').innerHTML = `<h2>${esc(sm.title)}${sm.archived ? ' <span class="tag">archived</span>' : ''}</h2>
     <p class="meta">${[tip(esc(HARNESS[sm.harness] || sm.harness || 'Claude Code'), 'harness'), sm.machine ? tip('@' + esc(sm.machine), 'machine') : '', tip(esc(sm.project), 'project'), tip(esc(sm.start), 'start'), tip(dur(sm.durationSec), 'duration'), tip(usd(sm.cost), 'cost'), tip(`${tok(sm.tokens)} tokens`, 'tokens'), tip(`${(sm.cacheHit * 100).toFixed(0)}% cache hits`, 'cache')].filter(Boolean).join('')}</p>
-    <p class="resume"><code id="rcmd" title="${esc(SHELP.resume)}">${esc(d.resume)}</code><button class="btn" id="rcopy" title="Copy it to the clipboard, then paste it in a terminal">Copy resume command</button></p>
+    <p class="resume"><code id="rcmd" title="${esc(SHELP.resume)}">${esc(d.resume)}</code><button class="btn" id="rcopy" title="Copy it to the clipboard, then paste it in a terminal">Copy resume command</button> <button class="btn" id="savenote" title="Write this session (prompts with their cost, task type, linked notes) as a Markdown note in your first vault's csviz/sessions folder">Save as a vault note</button> <small class="dim" id="notemsg"></small></p>
     ${on('session.context') ? contextChart(d.session.Turns || [], d.turnCost || []) : ''}
     ${on('session.replay') ? `<p class="replay"><label title="${esc(SHELP.replay)}">Replay <input type="range" id="rslider" min="0" max="1000" value="1000" aria-label="Replay the session up to a point in time"></label> <span id="rlabel" class="dim" title="${esc(SHELP.turns)}">Whole session</span></p>` : ''}
     <div class="cols"><div><label title="${esc(SHELP.tools)}"><input type="checkbox" id="showtools"> Show tool calls (${(d.session.Tools || []).length})</label>${timeline(d.session, d.promptCost)}</div>
@@ -279,6 +279,7 @@ async function openSession(id) {
     };
   }
   $('#rcopy').onclick = () => copy(d.resume, $('#rcopy'));
+  $('#savenote').onclick = () => { $('#notemsg').textContent = 'Saving…'; api('/api/session-note', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ID: id }) }).then(r => ($('#notemsg').textContent = 'Saved: ' + r.path), e => ($('#notemsg').textContent = 'Not saved: ' + e.message)); };
   $('#showtools').onchange = e => $('#session').classList.toggle('tools', e.target.checked);
   $('#session').classList.remove('tools');
   show('session');

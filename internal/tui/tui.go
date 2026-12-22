@@ -337,6 +337,13 @@ func (u *ui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			c := exec.Command(name, args...)
 			c.Dir = r.S.Project
 			return u, tea.ExecProcess(c, func(err error) tea.Msg { return resumed{err} })
+		case k == "N" && u.tab == 1:
+			if path, err := u.m.SaveSessionNote(u.curID, ""); err != nil {
+				u.status = "note not saved: " + err.Error()
+			} else {
+				u.status = "saved " + path
+			}
+			return u, nil
 		case k == "esc" && u.tab == 1:
 			u.tab = 0
 			return u, nil
@@ -386,7 +393,7 @@ func (u *ui) View() string {
 			body = heatmap(snap) + body
 		}
 	}
-	help := "tab: switch  /: filter (3+ letters search prompts too)  F/T: from/to date  D: quick ranges  x: clear filters  enter: open  esc: back  1-9: open note  R: resume in its harness  t: set task type  E: edit task types  r: refresh  q: quit"
+	help := "tab: switch  /: filter (3+ letters search prompts too)  F/T: from/to date  D: quick ranges  x: clear filters  enter: open  esc: back  1-9: open note  R: resume in its harness  N: save as a vault note  t: set task type  E: edit task types  r: refresh  q: quit"
 	return lipgloss.JoinHorizontal(lipgloss.Top, tabs...) + "\n" + body + "\n" + dimT.Render(u.status+"   "+help)
 }
 

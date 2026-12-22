@@ -24,3 +24,21 @@ func TestDigestRange(t *testing.T) {
 		t.Fatalf("title not escaped:\n%s", out)
 	}
 }
+
+// A session note lists its prompts, escapes them, and gets a file name with no path characters.
+func TestSessionNote(t *testing.T) {
+	d := time.Date(2026, 11, 2, 10, 0, 0, 0, time.Local)
+	rows := stats.Rows([]*parse.Session{{ID: "a", Title: "Fix a/b: [[x]]", Project: "/x/garden", Start: d, End: d.Add(time.Hour),
+		Prompts: []parse.Prompt{{Time: d, Text: "move the #beds | now"}}}}, nil)
+	s := &Snap{Rows: rows, ByID: map[string]*stats.Row{"a": &rows[0]}}
+	name, text, ok := s.SessionNote("a")
+	if !ok || name != "2026-11-02 Fix a b x.md" {
+		t.Fatalf("name %q", name)
+	}
+	if !strings.Contains(text, `1. 10:00 ($0.00): move the \#beds \| now`) || strings.Contains(text, "[[x]]") {
+		t.Fatalf("note:\n%s", text)
+	}
+	if _, _, ok := s.SessionNote("nope"); ok {
+		t.Fatal("unknown id gave a note")
+	}
+}
