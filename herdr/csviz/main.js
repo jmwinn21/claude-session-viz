@@ -691,13 +691,13 @@ export default class Csviz extends View {
     // selection veil the square and draw their edges and nodes on top.
     const r = g.R * k, square = (el) => el.absolute().left(W / 2 + this.view.ox - r).top(H / 2 + this.view.oy - r).w(2 * r).h(2 * r);
     const lkey = [sc.bkey, this.quiet, palName(), isDark()].join("|"), hkey = lkey + "|" + sc.lkey;
-    // set_props is refused during render, so a changed key is passed on right after it
+    // A spawned task's body starts inside this render, where Herdr refuses to update another
+    // view, so each task first yields; then it builds the paths and redraws the layers that read them.
     if (this.layerKey !== lkey || this.litKey !== hkey) {
       const base = this.layerKey !== lkey;
       this.layerKey = lkey; this.litKey = hkey;
-      // two tasks, so each path build has a budget of its own
-      if (base) cx.spawn(async (cx) => { this.gNodes.set_props({ owner: this }); await this.buildPaths("all", cx); this.gEdges.set_props({ owner: this }); });
-      cx.spawn(async (cx) => { this.gLit.set_props({ owner: this }); await this.buildPaths("hot", cx); this.gHot.set_props({ owner: this }); });
+      if (base) cx.spawn(async (cx) => { await cx.sleep(0); cx.notify(this.gNodes); await this.buildPaths("all", cx); cx.notify(this.gEdges); });
+      cx.spawn(async (cx) => { await cx.sleep(0); cx.notify(this.gLit); await this.buildPaths("hot", cx); cx.notify(this.gHot); });
     }
     const lines = [square(div()).child(this.gEdges), square(div()).child(this.gNodes), square(div()).child(this.gHot), square(div()).child(this.gLit)];
     // Node clicks are hit-tested here: a handler inside GraphNodes would notify only that view

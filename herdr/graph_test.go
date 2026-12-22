@@ -40,6 +40,15 @@ func TestGraphLayersFitRenderBudget(t *testing.T) {
 	}
 }
 
+// The edge paths are built by tasks the frame spawns. A task body starts inside that render,
+// where Herdr refuses to update another view, so it must yield before redrawing a layer:
+// otherwise it dies silently and the lines never show.
+func TestGraphTasksYieldBeforeRedraw(t *testing.T) {
+	if graphCheck(t, "paths") != 1 {
+		t.Error("a graph task updates a layer before its first await (or spawned none)")
+	}
+}
+
 // The edge path chains edges that share a node; it must still draw each shown edge exactly once.
 func TestGraphPathDrawsEveryEdgeOnce(t *testing.T) {
 	if off := graphCheck(t, "edges"); off != 0 {

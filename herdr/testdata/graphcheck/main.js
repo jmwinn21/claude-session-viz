@@ -14,6 +14,7 @@ const STEPS = {
   filter: (v) => v.kinds.delete("related"), // turning an edge type off (the paths are built after it)
   edges: () => {}, // reports how many shown edges the edge path misses or draws twice
   // GraphEdges, GraphNodes, GraphLit: report the rebuild of that retained layer
+  // paths: reports 1 if the frame's tasks update no layer before their first await
 };
 
 function fakeGraph() {
@@ -46,6 +47,19 @@ export default class GraphCheck extends Csviz {
   }
   render(cx) {
     if (STEP === "edges") throw new Error(`graphcheck edges=${this.edgesOff()}`);
+    if (STEP === "paths") {
+      // A spawned task's body starts inside the render that spawns it, where Herdr refuses to
+      // update another view and the task dies silently (the edge lines never showed). Run each
+      // body's synchronous start, with a sleep that never ends, and fail if it updates a layer.
+      const bodies = [], fake = new Proxy(cx, { get: (o, k) => k === "spawn" ? (b) => bodies.push(b) : typeof o[k] === "function" ? o[k].bind(o) : o[k] });
+      this.scene = null; this.layerKey = this.litKey = null;
+      super.render(fake);
+      let early = 0;
+      const tcx = { sleep: () => new Promise(() => {}), notify: () => early++ };
+      for (const v of Object.values(this.layers)) v.set_props = () => early++;
+      bodies.forEach((b) => b(tcx));
+      throw new Error(`graphcheck paths=${bodies.length && !early ? 1 : 0}`);
+    }
     if (this.layers[STEP]) {
       const t0 = Date.now();
       this.layers[STEP].render(cx);
