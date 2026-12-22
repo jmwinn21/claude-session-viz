@@ -10,7 +10,7 @@ make test    # go test ./... ; run before every commit (herdr/graph_test.go time
              # pan, zoom and Find frames through herdr-app check; skipped without herdr-app)
 make tui     # static build to bin/csviz (CGO_ENABLED=0), no desktop window
 make app     # desktop build (Wails) to the same bin/csviz, a superset; Linux needs gtk3 + webkit2gtk-4.1
-make install # make app if GTK + WebKit are present (or macOS), else make tui; copies to BINDIR (~/.local/bin)
+make install # make app if GTK + WebKit are present (or macOS), else make tui; copies to BINDIR (~/.local/bin) as `csviz.new`, then renames it over, so a running csviz doesn't block it ("Text file busy")
 make windows # bin/csviz.exe (console) and bin/csviz-app.exe (window, no console), cross-built without cgo
 make mod     # link herdr/csviz into Herdr's mods folder and run herdr-app check
 go vet ./...

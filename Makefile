@@ -10,7 +10,8 @@ install:
 	@if [ "$$(uname)" = Darwin ]; then CGO_LDFLAGS="-framework UniformTypeIdentifiers" go build -tags desktop,production -o bin/csviz ./cmd/csviz; \
 	elif pkg-config --exists gtk+-3.0 webkit2gtk-4.1 2>/dev/null; then $(MAKE) --no-print-directory app; \
 	else echo "GTK or WebKit not found: building without the desktop window (csviz app)"; $(MAKE) --no-print-directory tui; fi
-	mkdir -p $(BINDIR) && cp bin/csviz $(BINDIR)/csviz
+	# copy, then rename over: a running csviz (serve, the app) keeps the file busy for cp
+	mkdir -p $(BINDIR) && cp bin/csviz $(BINDIR)/csviz.new && mv -f $(BINDIR)/csviz.new $(BINDIR)/csviz
 	@echo "installed $(BINDIR)/csviz"
 test:
 	go test ./...

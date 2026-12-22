@@ -24,7 +24,9 @@ csviz          # first run imports every session; later runs read only new ones
 
 `make install` builds the desktop version when it can (macOS, or Linux with GTK and WebKit
 installed) and otherwise the static version without `csviz app`, saying so. To update later:
-`git pull && make install`.
+`git pull && make install`. It works while csviz runs (it renames the new file over the old
+one); restart a running `csviz serve` or `csviz app` to use the new build. The Herdr mod runs the
+installed csviz, so its newer buttons (Ask Claude, Save as a vault note) need this too.
 
 To choose the build yourself:
 
