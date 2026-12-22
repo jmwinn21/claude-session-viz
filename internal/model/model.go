@@ -52,13 +52,18 @@ type Snap struct {
 	Tasks            map[string]task.Result // per session id; shared by every Range
 	TaskStats        []task.Stat
 	Unclassified     []*stats.Row // sessions with no task type, newest first
-	Prices           map[string]config.Price
-	Hide             []string // features Settings hides (internal/web/features.go)
-	Unpriced         []string
-	Sync             store.SyncResult
-	Warnings         []string
-	Took             time.Duration
-	At               time.Time // when the Refresh that built it started: every session written before is in
+	// Week over week: the 7 days up to the newest session's day (WeekEnd) against the 7 before,
+	// in total, per task type and per project.
+	WeekEnd                time.Time
+	WeekTotal              stats.Trend
+	WeekTasks, WeekProject []stats.Trend
+	Prices                 map[string]config.Price
+	Hide                   []string // features Settings hides (internal/web/features.go)
+	Unpriced               []string
+	Sync                   store.SyncResult
+	Warnings               []string
+	Took                   time.Duration
+	At                     time.Time // when the Refresh that built it started: every session written before is in
 
 	searchOnce sync.Once
 	lower      [][]string // per row: lower-cased title, then prompts; built on the first Search
@@ -412,6 +417,19 @@ func (s *Snap) aggregate() {
 			}
 		}
 		s.TaskStats = s.TaskSet.Stats(ids, func(id string) float64 { return cost[id] }, s.Tasks)
+	}
+	s.WeekEnd, s.WeekTotal, s.WeekTasks, s.WeekProject = time.Time{}, stats.Trend{}, nil, nil
+	if len(s.Rows) > 0 {
+		s.WeekEnd = s.Rows[0].S.Start
+		if t := stats.Weekly(s.Rows, s.WeekEnd, func(stats.Row) string { return "" }); len(t) > 0 {
+			s.WeekTotal = t[0]
+		}
+		s.WeekProject = stats.Weekly(s.Rows, s.WeekEnd, func(r stats.Row) string { return filepath.Base(r.S.Project) })
+		if s.TaskSet != nil {
+			s.WeekTasks = stats.Weekly(s.Rows, s.WeekEnd, func(r stats.Row) string {
+				return cmp.Or(s.TaskSet.Label(s.Tasks[r.S.ID].Primary), "untyped")
+			})
+		}
 	}
 }
 

@@ -33,7 +33,14 @@ func (s *Snap) Digest(from, to time.Time) string {
 	for _, r := range rows {
 		cost, dur = cost+r.Cost, dur+r.Duration
 	}
-	fmt.Fprintf(&b, "# Claude Code, %s to %s\n\n%d sessions, $%.2f, %dh %02dm.\n", day(from), day(last), len(rows), cost, int(dur.Hours()), int(dur.Minutes())%60)
+	pn, pc, before := 0, 0.0, from.Add(-to.Sub(from))
+	for _, r := range s.Rows {
+		if !r.S.Start.Before(before) && r.S.Start.Before(from) {
+			pn, pc = pn+1, pc+r.Cost
+		}
+	}
+	fmt.Fprintf(&b, "# Claude Code, %s to %s\n\n%d sessions, $%.2f, %dh %02dm. The %s before: %d sessions, $%.2f (%+.2f).\n", day(from), day(last), len(rows), cost, int(dur.Hours()), int(dur.Minutes())%60,
+		plural(int(to.Sub(from).Hours()/24+0.5), "day"), pn, pc, cost-pc)
 	if len(rows) == 0 {
 		return b.String()
 	}
@@ -171,4 +178,11 @@ func (m *Model) SaveSessionNote(id, out string) (string, error) {
 		return "", err
 	}
 	return out, os.WriteFile(out, []byte(text), 0o644)
+}
+
+func plural(n int, w string) string {
+	if n == 1 {
+		return w
+	}
+	return fmt.Sprintf("%d %ss", n, w)
 }

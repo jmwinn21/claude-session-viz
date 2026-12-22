@@ -701,11 +701,22 @@ async function compare() {
     ${names.map(n => row(esc(n), d => (d === a ? ta : tb)[n] || 0)).join('')}</tbody></table>`;
 }
 
+// weeksHTML: the 7 days up to the newest session against the 7 before, in total and per group
+function weeksHTML(w) {
+  if (!w || !(w.total.sessions + w.total.prevSessions)) return '';
+  const delta = (a, b) => { const d = a - b; return `<span class="${d > 0 ? 'err' : d < 0 ? '' : 'dim'}">${d > 0 ? '+' : d < 0 ? '−' : ''}${usd(Math.abs(d))}</span>`; };
+  const table = (title, xs) => xs.length ? `<h3>${title}</h3><table><thead><tr><th></th><th class="num">Sessions</th><th class="num">Cost</th><th class="num">Week before</th><th class="num">Change</th></tr></thead><tbody>${xs.map(x =>
+    `<tr><td>${esc(x.key)}</td><td class="num">${x.sessions} <small class="dim">(${x.prevSessions})</small></td><td class="num">${usd(x.cost)}</td><td class="num">${usd(x.prevCost)}</td><td class="num">${delta(x.cost, x.prevCost)}</td></tr>`).join('')}</tbody></table>` : '';
+  const t = w.total;
+  return `<h2>This week against last week</h2><p class="dim">The 7 days to ${esc(w.end)} (the newest session) against the 7 before: ${t.sessions} sessions (${t.prevSessions}), ${usd(t.cost)} (${usd(t.prevCost)}, ${delta(t.cost, t.prevCost)}), cache hits ${pct(t.cacheHit)} (${pct(t.prevCacheHit)}). Biggest cost changes first.</p>
+    ${table('By task type', w.tasks || [])}${table('By project', w.projects || [])}`;
+}
+
 // Insights: things csviz suggests changing
 function drawInsights(st) {
   const allow = (st.allow || []).map(a => a.Rule);
   const tk = st.tasks || { types: [], total: 0, unclassified: 0, unclassifiedRows: [] };
-  $('#insights').innerHTML = (on('insights.tasks') ? `<h2>Task types</h2><p class="dim">${tk.total - tk.unclassified} of ${tk.total} sessions (${pct(tk.total ? (tk.total - tk.unclassified) / tk.total : 0)}) have a task type. Types and their words come from ${tk.file ? `<code>${esc(tk.file)}</code>` : 'the defaults'}; edit it to add or certify types. Click a type to list its sessions.</p>
+  $('#insights').innerHTML = (on('insights.trends') ? weeksHTML(st.weeks) : '') + (on('insights.tasks') ? `<h2>Task types</h2><p class="dim">${tk.total - tk.unclassified} of ${tk.total} sessions (${pct(tk.total ? (tk.total - tk.unclassified) / tk.total : 0)}) have a task type. Types and their words come from ${tk.file ? `<code>${esc(tk.file)}</code>` : 'the defaults'}; edit it to add or certify types. Click a type to list its sessions.</p>
     <table><thead><tr><th>Type</th><th>Broader</th><th class="num">Sessions</th><th class="num">Cost</th><th>Status</th></tr></thead><tbody>${tk.types.map(x =>
       `<tr data-task="${esc(x.id)}"><td>${esc(x.label)}</td><td>${esc(x.broader)}</td><td class="num">${x.sessions}</td><td class="num">${usd(x.cost)}</td><td>${x.certified ? 'certified' : '<span class="dim">draft</span>'}</td></tr>`).join('')}</tbody></table>
     <h3>Unclassified sessions</h3>${tk.unclassifiedRows.length ? `<p class="dim">The newest ${tk.unclassifiedRows.length} of ${tk.unclassified}. Words they share are candidates for a type's <code>alt</code> list.</p><table><thead><tr><th>Start</th><th>Project</th><th>Title</th><th class="num">Cost</th></tr></thead><tbody>${tk.unclassifiedRows.map(s =>

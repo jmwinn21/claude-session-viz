@@ -15,9 +15,10 @@ func TestDigestRange(t *testing.T) {
 	s := &Snap{Rows: stats.Rows([]*parse.Session{
 		{ID: "a", Title: "Plan the [[garden]] | #beds", Project: "/x/garden", Start: d, End: d.Add(time.Hour)},
 		{ID: "b", Title: "Too late", Project: "/x/shed", Start: d.AddDate(0, 0, 8)},
+		{ID: "c", Title: "Week before", Project: "/x/shed", Start: d.AddDate(0, 0, -5)},
 	}, nil)}
 	out := s.Digest(d.AddDate(0, 0, -1), d.AddDate(0, 0, 6))
-	if !strings.Contains(out, "1 sessions") || strings.Contains(out, "Too late") || !strings.Contains(out, "| garden | 1 |") {
+	if !strings.Contains(out, "The 7 days before: 1 sessions") || strings.Contains(out, "**Week before**") || !strings.Contains(out, "1 sessions") || strings.Contains(out, "Too late") || !strings.Contains(out, "| garden | 1 |") {
 		t.Fatalf("digest:\n%s", out)
 	}
 	if strings.Contains(out, "[[garden]]") || strings.Contains(out, " #beds") {

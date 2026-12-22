@@ -649,6 +649,19 @@ func renderTools(s *model.Snap) string {
 		}
 	}
 	if s.Shows("view.insights") {
+		if w := s.WeekTotal; s.Shows("insights.trends") && w.Sessions+w.PrevSessions > 0 {
+			fmt.Fprintf(&b, "\n%s %s\n", boldT.Render("This week against last week"), dimT.Render(fmt.Sprintf("7 days to %s vs the 7 before; cache hits %.0f%% (%.0f%%)", s.WeekEnd.Local().Format("2006-01-02"), 100*w.CacheHit, 100*w.PrevCacheHit)))
+			line := func(kind string, x stats.Trend) {
+				fmt.Fprintf(&b, "  %4d (%4d)  $%8.2f ($%8.2f) %+9.2f  %s %s\n", x.Sessions, x.PrevSessions, x.Cost, x.PrevCost, x.Cost-x.PrevCost, dimT.Render(kind), parse.Truncate(x.Key, 30))
+			}
+			line("all", w)
+			for _, x := range s.WeekTasks[:min(8, len(s.WeekTasks))] {
+				line("task", x)
+			}
+			for _, x := range s.WeekProject[:min(8, len(s.WeekProject))] {
+				line("project", x)
+			}
+		}
 		if s.Shows("insights.tasks") && s.TaskSet != nil {
 			n := len(s.Rows) - len(s.Unclassified)
 			fmt.Fprintf(&b, "\n%s %s\n", boldT.Render("Task types"), dimT.Render(fmt.Sprintf("%d of %d sessions typed; filter with task:<id>", n, len(s.Rows))))

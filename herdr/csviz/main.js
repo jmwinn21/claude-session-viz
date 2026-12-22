@@ -571,7 +571,16 @@ export default class Csviz extends View {
     const st = this.stats, allow = (st.allow || []).map((a) => a.Rule);
     const row = (id, cells) => h_flex().id(id).gap(14).px(8).py(3).border_b(1).border_color(t.border).children(cells);
     const tk = st.tasks || { types: [], total: 0, unclassified: 0, unclassifiedRows: [] }, typed = tk.total - tk.unclassified;
+    const w = st.weeks, wk = w && w.total.sessions + w.total.prevSessions ? w : null;
+    const delta = (a, b) => (a > b ? "+" : a < b ? "−" : "") + usd(Math.abs(a - b));
+    const trend = (pre, xs) => xs.map((x, i) => row(`${pre}-${i}`, [div().flex_1().truncate().child(x.key), div().w(80).text_right().child(`${x.sessions} (${x.prevSessions})`),
+      div().w(80).text_right().child(usd(x.cost)), div().w(80).text_right().text_color(t.dim).child(usd(x.prevCost)),
+      div().w(80).text_right().text_color(x.cost > x.prevCost ? t.blocked : t.dim).child(delta(x.cost, x.prevCost))]));
     return v_flex().id("insights").size_full().overflow_y_scrollbar().p(20).gap(4).children([
+      ...(on("insights.trends") && wk ? [head3("This week against last week"),
+        div().text_color(t.dim).child(`The 7 days to ${wk.end} (the newest session) against the 7 before: ${wk.total.sessions} sessions (${wk.total.prevSessions}), ${usd(wk.total.cost)} (${usd(wk.total.prevCost)}, ${delta(wk.total.cost, wk.total.prevCost)}), cache hits ${Math.round(100 * wk.total.cacheHit)}% (${Math.round(100 * wk.total.prevCacheHit)}%). Columns: sessions (week before), cost, week before, change.`),
+        ...(wk.tasks?.length ? [div().pt(4).font_semibold().child("By task type"), ...trend("wt", wk.tasks)] : []),
+        ...(wk.projects?.length ? [div().pt(4).font_semibold().child("By project"), ...trend("wp", wk.projects)] : [])] : []),
       ...(on("insights.tasks") ? [head3("Task types", SHELP.task),
         div().text_color(t.dim).child(`${typed} of ${tk.total} sessions (${tk.total ? Math.round((100 * typed) / tk.total) : 0}%) have a task type, from ${tk.file || "the defaults"}. Click a type to list its sessions.`),
         ...tk.types.map((x) => row(`tk-${x.id}`, [div().flex_1().truncate().child(x.label), div().w(110).truncate().text_color(t.dim).child(x.broader || ""), div().w(70).text_right().child(String(x.sessions)),

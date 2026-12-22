@@ -117,7 +117,9 @@ phone layout: tabs in a bottom bar, dates under **Dates** at the top, sessions a
   shell commands and most-touched files.
 - **Explore** (desktop, browser and Herdr): projects over time as swimlanes, one bar per session; and two
   sessions side by side (cost, prompts, cost per prompt, peak context, tools, failures).
-- **Insights:** task types with how many sessions and dollars each one has, and the newest
+- **Insights:** this week against last week (the 7 days up to the newest session against the 7
+  before: sessions, cost and cache hits in total, then per task type and per project, biggest
+  cost change first); task types with how many sessions and dollars each one has, and the newest
   sessions with no type (see [Task types](#task-types)); prompts worth a skill (the same opening typed 3+ times in 2+ sessions), a
   permission allowlist of read-only commands you run often that `~/.claude/settings.json` doesn't
   allow yet, ready to paste, and failing tool calls grouped by command with the latest error.
@@ -237,7 +239,7 @@ runs. Presets: `code {path}`, `$TERMINAL -e nvim {path}`, `emacsclient -n {path}
 ### Weekly digest in your vault
 
 `csviz digest` writes a Markdown note of the last 7 days to `<first vault>/csviz/Claude Code
-DATE.md`: totals, cost per project, each session with the notes it touched as `[[wikilinks]]`,
+DATE.md`: totals and the same number of days before them, cost per project, each session with the notes it touched as `[[wikilinks]]`,
 and the most expensive prompts. Rerun the same day and it replaces the note. `--days 30` covers
 more, `--out PATH` writes elsewhere, `--out -` prints it. Schedule it with cron or Task Scheduler.
 

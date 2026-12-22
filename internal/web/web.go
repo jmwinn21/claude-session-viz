@@ -279,7 +279,8 @@ func Handler(m *model.Model) http.Handler {
 		tasks := map[string]any{"types": s.TaskStats, "total": len(s.Rows), "unclassified": len(s.Unclassified), "unclassifiedRows": un, "file": tasksFile(m)}
 		writeJSON(w, map[string]any{"tasks": tasks, "byDay": s.ByDay, "byProject": s.ByProject, "byModel": s.ByModel, "skills": s.Skills, "topPrompts": s.TopPrompts, "hours": s.Hours, "flow": s.Flow,
 			"repeats": s.Repeats, "allow": s.Allow, "failures": s.Failures, "top": top, "tools": s.Tools,
-			"bash": s.Bash, "files": s.Files, "unpriced": s.Unpriced, "sync": s.Sync, "warnings": s.Warnings, "took": s.Took})
+			"bash": s.Bash, "files": s.Files, "unpriced": s.Unpriced, "sync": s.Sync,
+			"weeks": map[string]any{"end": s.WeekEnd.Local().Format("2006-01-02"), "total": s.WeekTotal, "tasks": s.WeekTasks[:min(12, len(s.WeekTasks))], "projects": s.WeekProject[:min(12, len(s.WeekProject))]}, "warnings": s.Warnings, "took": s.Took})
 	})
 
 	mux.HandleFunc("GET /api/graph", func(w http.ResponseWriter, r *http.Request) {

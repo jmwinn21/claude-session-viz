@@ -36,6 +36,7 @@ var Features = []Feature{
 	{"explore.lanes", "Explore", "Project swimlanes"},
 	{"explore.compare", "Explore", "Compare two sessions"},
 	{"view.insights", "Insights", "Insights view"},
+	{"insights.trends", "Insights", "This week against last week"},
 	{"insights.tasks", "Insights", "Task types and unclassified sessions"},
 	{"insights.repeats", "Insights", "Prompts worth a skill"},
 	{"insights.allow", "Insights", "Permission allowlist suggestions"},

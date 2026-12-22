@@ -84,3 +84,15 @@ func TestRepeatsAndFailures(t *testing.T) {
 		t.Errorf("failures %+v", f)
 	}
 }
+
+// Weekly splits at 7 days before the end day, drops older sessions and ranks by cost change.
+func TestWeekly(t *testing.T) {
+	end := time.Date(2026, 11, 14, 12, 0, 0, 0, time.Local)
+	r := func(p string, daysAgo int, cost float64) Row {
+		return Row{S: &parse.Session{Project: p, Start: end.AddDate(0, 0, -daysAgo)}, Cost: cost}
+	}
+	got := Weekly([]Row{r("a", 0, 1), r("a", 6, 1), r("a", 8, 5), r("b", 1, 9), r("c", 20, 100)}, end, Project)
+	if len(got) != 2 || got[0].Key != "b" || got[0].Cost != 9 || got[1].Sessions != 2 || got[1].PrevCost != 5 {
+		t.Fatalf("%+v", got)
+	}
+}
