@@ -18,6 +18,18 @@ func TestGraphPanFitsRenderBudget(t *testing.T)  { checkGraphFrame(t, "pan") }
 func TestGraphZoomFitsRenderBudget(t *testing.T) { checkGraphFrame(t, "zoom") }
 func TestGraphFindFitsRenderBudget(t *testing.T) { checkGraphFrame(t, "find") }
 
+// The retained edge, node and Find layers rebuild when a filter, Find or the selection changes;
+// each rebuild is its own render, so it must stay well inside the 50 ms budget too.
+func TestGraphLayersFitRenderBudget(t *testing.T) {
+	for _, layer := range []string{"GraphEdges", "GraphNodes", "GraphLit"} {
+		ms := graphCheck(t, layer)
+		t.Logf("%s rebuild %d ms", layer, ms)
+		if ms > 35 {
+			t.Errorf("%s rebuild took %d ms; want at most 35 of Herdr's 50 ms render budget", layer, ms)
+		}
+	}
+}
+
 // The edge path chains edges that share a node; it must still draw each shown edge exactly once.
 func TestGraphPathDrawsEveryEdgeOnce(t *testing.T) {
 	if off := graphCheck(t, "edges"); off != 0 {

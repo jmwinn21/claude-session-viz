@@ -1,6 +1,8 @@
 // Graph view render cost, run by herdr/graph_test.go through `herdr-app check`. Herdr interrupts a
 // render that runs past its budget (50 ms); this times the frame after one STEP and reports it by
 // throwing. graph_test.go rewrites STEP.
+// The edges, nodes and Find layers are retained views, rebuilt off the pan/zoom frame; a layer's name
+// as STEP times its rebuild, which Herdr budgets the same way.
 // The graph is made up, sized like a real archive: 806 nodes, 3615 edges.
 import Csviz, { indexGraph } from "./csviz.js";
 
@@ -10,6 +12,7 @@ const STEPS = {
   zoom: (v) => { v.view = { ...v.view, s: v.view.s * 1.1 }; }, // every wheel tick
   find: (v) => v.find.set_value("12"), // every keystroke in Find
   edges: () => {}, // reports how many shown edges the edge path misses or draws twice
+  // GraphEdges, GraphNodes, GraphLit: report the rebuild of that retained layer
 };
 
 function fakeGraph() {
@@ -34,12 +37,18 @@ export default class GraphCheck extends Csviz {
     super.init(props, cx);
     Object.assign(this, { sessions: [], stats: { sync: { Parsed: 0 } }, tab: "Graph", graph: fakeGraph() });
     this.find.set_value("1"); // Find highlights about a third of the graph: the slowest common state
-    // check renders once, so the first render (filtering, edge paths) runs here
-    super.render(cx);
-    STEPS[STEP](this);
+    // check renders once, and Herdr takes element callbacks only while a render runs, so the
+    // first frame's work (filtering, edge paths) is built here without rendering
+    this.graphScene();
+    STEPS[STEP]?.(this);
   }
   render(cx) {
     if (STEP === "edges") throw new Error(`graphcheck edges=${this.edgesOff()}`);
+    if (this.layers[STEP]) {
+      const t0 = Date.now();
+      this.layers[STEP].render(cx);
+      throw new Error(`graphcheck ${STEP}=${Date.now() - t0}`);
+    }
     const t0 = Date.now();
     super.render(cx);
     throw new Error(`graphcheck ${STEP}=${Date.now() - t0}`);

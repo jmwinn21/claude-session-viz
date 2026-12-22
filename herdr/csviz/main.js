@@ -101,6 +101,8 @@ export default class Csviz extends View {
     this.hits = {}; this.hitsFor = ""; // prompt search: session id -> matching prompt excerpts
     this.bin = localStorage.getItem("bin") || "csviz";
     this.kinds = new Set(KINDS.map((k) => k[0]));
+    // the graph's edges and nodes are retained views, rebuilt only when what they show changes
+    this.gEdges = cx.new(GraphEdges, { owner: this }); this.gNodes = cx.new(GraphNodes, { owner: this }); this.gLit = cx.new(GraphLit, { owner: this });
     this.cmp = []; this.cmpData = null; this.laneDays = 0; // Explore: sessions to compare, swimlane range (0 = all)
     this.types = new Set(TYPES.map((k) => k[0])); // node types shown in the graph
     this.minLinks = 2; this.labels = "some"; this.quiet = false; // graph noise controls, as in the desktop UI
@@ -684,23 +686,26 @@ export default class Csviz extends View {
     const k = (Math.min(W, H) / 1100) * this.view.s;
     const px = (n) => W / 2 + this.view.ox + n.x * k, py = (n) => H / 2 + this.view.oy + n.y * k;
     const sc = this.graphScene(), { q, shown, hit, sel, near, lit } = sc;
-    // Every edge in the border colour, then Find's and the selection's on top in the accent
-    // ponytail: paint_path makes one host call per path command on every render, so a frame still
-    // costs O(edges + nodes); fine at a few thousand edges.
-    const r = g.R * k, box = (p, c) => p && window.paint_path(p, c).absolute().left(W / 2 + this.view.ox - r).top(H / 2 + this.view.oy - r).w(2 * r).h(2 * r);
-    const lines = [!this.quiet && box(sc.all, t.border), box(sc.hot, t.accent)];
-    const nodes = shown.map((n) => {
-      const r = n.type === "session" ? 4 + Math.min(n.cost || 0, 50) / 5 : n.type === "project" ? 7 : 4;
-      const dim = lit && !near.has(n.id);
-      return div().id(`g-${n.id}`).absolute().left(px(n) - r).top(py(n) - r).w(2 * r).h(2 * r).rounded(n.type === "note" ? 2 : r)
-        .bg(P[n.type]).opacity(dim ? 0.15 : 1).cursor_pointer().tooltip(n.label)
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_click((e, cx) => {
-          cx.stop_propagation();
-          if (e.click_count >= 2) return n.type === "session" ? this.openSession(n.id.slice(2), cx) : n.type === "note" ? this.openNote(n.id, cx) : null;
-          this.selected = n.id; cx.notify();
-        });
-    });
+    // Edges and nodes live in two retained views (GraphEdges, GraphNodes) laid out in a square of
+    // the graph's size: pan and zoom only move and size that square, so Herdr re-renders neither.
+    // They are rebuilt when the filters, the theme or "Lines on click only" change. Find and the
+    // selection veil the square and draw their edges and nodes on top.
+    const r = g.R * k, square = (el) => el.absolute().left(W / 2 + this.view.ox - r).top(H / 2 + this.view.oy - r).w(2 * r).h(2 * r);
+    const lkey = [sc.bkey, this.quiet, palName(), isDark()].join("|"), hkey = lkey + "|" + sc.lkey;
+    // set_props is refused during render, so a changed key is passed on right after it
+    if (this.layerKey !== lkey || this.litKey !== hkey) {
+      const base = this.layerKey !== lkey;
+      this.layerKey = lkey; this.litKey = hkey;
+      cx.spawn(async () => { if (base) { this.gEdges.set_props({ owner: this }); this.gNodes.set_props({ owner: this }); } this.gLit.set_props({ owner: this }); });
+    }
+    const lines = [square(div()).child(this.gEdges), square(div()).child(this.gNodes), square(div()).child(this.gLit)];
+    // Node clicks are hit-tested here: a handler inside GraphNodes would notify only that view
+    this.hitNode = (e) => {
+      const lp = e.local_position; if (!lp) return null;
+      const x = lp.x / z, y = lp.y / z; let best = null, bd = Infinity;
+      for (const n of shown) { const d = Math.hypot(px(n) - x, py(n) - y), rr = nodeRadius(n) + 2; if (d <= rr && d < bd) { best = n; bd = d; } }
+      return best;
+    };
     const named = (n) => this.labels === "all" || (this.labels === "some" && this.view.s > 2.5 && n.type !== "topic");
     const labels = shown.filter((n) => (sel ? near.has(n.id) : hit ? hit.has(n.id) : false) || named(n)).slice(0, 400).map((n) =>
       div().absolute().left(px(n) + 8).top(py(n) - 8).text_size(11).text_color(t.foreground).whitespace_nowrap().child(n.label.slice(0, 48)));
@@ -712,7 +717,12 @@ export default class Csviz extends View {
         this.view = { s, ox: lx - (lx - this.view.ox) * ff, oy: ly - (ly - this.view.oy) * ff };
         cx.notify();
       })
-      .on_mouse_down("left", (e, cx) => { this.drag = { x: e.position.x, y: e.position.y, ox: this.view.ox, oy: this.view.oy, moved: false }; })
+      .on_mouse_down("left", (e, cx) => {
+        const n = this.hitNode?.(e);
+        if (!n) { this.drag = { x: e.position.x, y: e.position.y, ox: this.view.ox, oy: this.view.oy, moved: false }; return; }
+        if (e.click_count >= 2) return n.type === "session" ? this.openSession(n.id.slice(2), cx) : n.type === "note" ? this.openNote(n.id, cx) : null;
+        this.selected = n.id; cx.notify();
+      })
       .on_window_mouse_move((e, cx) => {
         if (!this.drag) return;
         if (e.pressed_button !== "left") { this.drag = null; return; }
@@ -724,7 +734,7 @@ export default class Csviz extends View {
         if (this.drag && !this.drag.moved && this.selected) { this.selected = null; cx.notify(); }
         this.drag = null;
       })
-      .children([...lines, ...nodes, ...labels].filter(Boolean));
+      .children([...lines, ...labels].filter(Boolean));
     const legend = h_flex().gap(14).px(12).py(6).text_size(12).text_color(t.muted).flex_none().children([
       ...TYPES.map(([k, l]) => h_flex().id(`type-${k}`).gap(5).px(6).py(2).rounded(5).items_center().cursor_pointer().hover((s) => s.bg(t.hover))
         .text_color(this.types.has(k) ? t.foreground : t.dim)
@@ -853,6 +863,45 @@ function presetFrom(v) {
   const d = new Date();
   if (v === "month") d.setDate(1); else d.setDate(d.getDate() - +v + 1);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+const nodeRadius = (n) => n.type === "session" ? 4 + Math.min(n.cost || 0, 50) / 5 : n.type === "project" ? 7 : 4;
+const dot = (g, P, n) => { const r = nodeRadius(n), [x, y] = g.xy[n.id]; return div().absolute().left(x).top(y).ml(-r).mt(-r).w(2 * r).h(2 * r).rounded(n.type === "note" ? 2 : r).bg(P[n.type]); };
+
+// GraphEdges: every shown edge in one path, in the square GraphView sizes. Retained: Herdr
+// re-renders it only when graphView passes a new lkey.
+class GraphEdges extends View {
+  init(props) { this.o = props?.owner; if (this.o) (this.o.layers ||= {})[this.constructor.name] = this; }
+  update(props) { this.o = props?.owner || this.o; }
+  render() {
+    const sc = this.o?.scene;
+    return sc?.all && !this.o.quiet ? window.paint_path(sc.all, look().border).size_full() : div();
+  }
+}
+
+// GraphNodes: one dot per shown node, placed in percent of the square so zoom needs no rebuild.
+class GraphNodes extends View {
+  init(props) { this.o = props?.owner; if (this.o) (this.o.layers ||= {})[this.constructor.name] = this; }
+  update(props) { this.o = props?.owner || this.o; }
+  render() {
+    const sc = this.o?.scene, g = this.o?.graph, P = pal();
+    if (!sc || !g) return div();
+    return div().size_full().relative().children(sc.shown.map((n) => dot(g, P, n).id(`g-${n.id}`).tooltip(n.label)));
+  }
+}
+
+// GraphLit: with Find or a selection, a veil over the graph, then their edges in the accent and
+// their nodes and neighbours at full strength. Rebuilt when Find, the selection or the graph change.
+class GraphLit extends View {
+  init(props) { this.o = props?.owner; if (this.o) (this.o.layers ||= {})[this.constructor.name] = this; }
+  update(props) { this.o = props?.owner || this.o; }
+  render() {
+    const sc = this.o?.scene, g = this.o?.graph, t = look(), P = pal();
+    if (!sc?.lit || !g) return div();
+    return div().size_full().relative().children([div().absolute().size_full().bg(t.canvas).opacity(0.85),
+      sc.hot && window.paint_path(sc.hot, t.accent).absolute().size_full(),
+      ...sc.shown.filter((n) => sc.near.has(n.id)).map((n) => dot(g, P, n))].filter(Boolean));
+  }
 }
 
 function btn(id, label, on, click) {
