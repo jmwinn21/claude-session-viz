@@ -407,8 +407,10 @@ Each machine keeps its own archive of its own sessions.
 One csviz can show every machine's sessions: each machine runs `csviz serve` (behind
 `tailscale serve`, as in "csviz on your phone"), and each lists the others as peers. On every
 import a server reads its peers' sessions from `/api/export` and merges them in, tagged with the
-machine's name (filter the list with it, e.g. `homelab`). They are not archived: a peer that is
-off drops out until it answers again, with a warning in the status line.
+machine's name (filter the list with it, e.g. `homelab`). The first import downloads them all;
+after that a server asks only for the sessions active since its last import (`?since=`), so a
+running app or `serve` stays cheap. They are not archived: a peer that is off drops out until it
+answers again, with a warning in the status line.
 
 A machine shares nothing unless its own config opts in, so a work laptop that runs csviz stays
 out unless you turn sharing on there. On each machine that should share:
@@ -482,8 +484,9 @@ how vaults are indexed.
   typing in Find stay at about a quarter of that at 800 nodes and 3,600 edges. Turning an edge type,
   node type or Min links on or off rebuilds the lines and costs about half. Much larger graphs can
   hit the limit: narrow the date range.
-
-- A peer's sessions are downloaded whole on every import (several MB for a few hundred sessions).
+- Each new csviz process downloads a peer's sessions whole once (several MB for a few hundred
+  sessions); only later imports in the same process are incremental. The Herdr mod starts a new
+  process per load, so it pays the full download every time.
 
 ## License
 

@@ -6,7 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -56,6 +58,7 @@ type Snap struct {
 	Sync             store.SyncResult
 	Warnings         []string
 	Took             time.Duration
+	At               time.Time // when the Refresh that built it started: every session written before is in
 
 	searchOnce sync.Once
 	lower      [][]string // per row: lower-cased title, then prompts; built on the first Search
@@ -79,7 +82,14 @@ type Model struct {
 	cmu        sync.RWMutex            // guards cfg, which Live reads while a Refresh runs
 	vaults     map[string]*vault.Vault // last load per vault path, so unchanged notes are reused
 	lmu        sync.Mutex
-	live       map[string]liveEntry // transcript path -> last parse, for Live
+	live       map[string]liveEntry  // transcript path -> last parse, for Live
+	peers      map[string]*peerCache // peer URL -> its sessions so far; Refresh holds mu
+}
+
+// peerCache is what one peer sent so far, so the next Refresh asks only for what changed.
+type peerCache struct {
+	asOf time.Time
+	byID map[string]*parse.Session
 }
 
 func New(cfg config.Config, st *store.Store) *Model {
@@ -144,7 +154,7 @@ func (m *Model) Refresh() error {
 		return slices.ContainsFunc(m.cfg.IgnoreSkills, x.UsesSkill)
 	})
 	diag.Logf("import", "%d sessions, %d hidden by skills or harnesses %v", n, n-len(ss), m.cfg.IgnoreSkills)
-	s := &Snap{Sync: res, ByID: map[string]*stats.Row{}, Links: map[string]link.Links{}, NoteSessions: map[*vault.Note][]string{}}
+	s := &Snap{At: t0, Sync: res, ByID: map[string]*stats.Row{}, Links: map[string]link.Links{}, NoteSessions: map[*vault.Note][]string{}}
 	for _, e := range res.Errors {
 		s.Warnings = append(s.Warnings, "skipped "+e)
 	}
@@ -158,7 +168,7 @@ func (m *Model) Refresh() error {
 		seen[x.ID] = true
 	}
 	for _, p := range peers {
-		ex, err := fetchPeer(p, token)
+		ex, err := m.syncPeer(p, token)
 		if err != nil {
 			s.Warnings = append(s.Warnings, fmt.Sprintf("peer %s: %v", p, err))
 			diag.Logf("import", "peer %s: %v", p, err)
@@ -278,6 +288,10 @@ func TasksPath(configPath string) string {
 type Export struct {
 	Machine  string           `json:"machine"`
 	Sessions []*parse.Session `json:"sessions"`
+	// With ?since=: every session id it has (Sessions holds only those active since then), and
+	// AsOf, the time to send as since next time.
+	IDs  []string  `json:"ids,omitempty"`
+	AsOf time.Time `json:"as_of"`
 }
 
 // Hostname is this machine's short, lower-case name ("homelab"), the tag peers show.
@@ -286,13 +300,57 @@ func Hostname() string {
 	return strings.ToLower(strings.SplitN(h, ".", 2)[0])
 }
 
-// fetchPeer reads another csviz server's sessions from its /api/export.
-// ponytail: the whole export (~8 MB for 250 sessions) on every Refresh; add gzip or an ETag if peers grow.
-func fetchPeer(base, token string) (Export, error) {
+// syncPeer brings this process's copy of a peer's sessions up to date: after the first
+// export it asks only for sessions active since the last one, and drops those the peer no
+// longer lists. A peer too old for ?since= sends everything each time, as before.
+func (m *Model) syncPeer(base, token string) (Export, error) {
+	if m.peers == nil {
+		m.peers = map[string]*peerCache{}
+	}
+	pc := m.peers[base]
+	var since time.Time
+	if pc != nil {
+		since = pc.asOf.Add(-time.Minute)
+	}
+	ex, err := fetchPeer(base, token, since)
+	if err != nil {
+		return ex, err
+	}
+	if pc == nil || ex.IDs == nil { // first fetch, or an old peer: this is the whole set
+		pc = &peerCache{byID: map[string]*parse.Session{}}
+	}
+	for _, x := range ex.Sessions {
+		pc.byID[x.ID] = x
+	}
+	if ex.IDs != nil {
+		keep := make(map[string]bool, len(ex.IDs))
+		for _, id := range ex.IDs {
+			keep[id] = true
+			if pc.byID[id] == nil && !since.IsZero() { // new to us but older than since: start over
+				delete(m.peers, base)
+				return m.syncPeer(base, token)
+			}
+		}
+		maps.DeleteFunc(pc.byID, func(id string, _ *parse.Session) bool { return !keep[id] })
+	}
+	pc.asOf = ex.AsOf
+	m.peers[base] = pc
+	diag.Logf("import", "peer %s: %d sessions sent, %d held", base, len(ex.Sessions), len(pc.byID))
+	ex.Sessions = slices.Collect(maps.Values(pc.byID))
+	return ex, nil
+}
+
+// fetchPeer reads another csviz server's sessions from its /api/export: all of them, or with
+// since set only those active since then (plus every id it has, so deletions show).
+func fetchPeer(base, token string, since time.Time) (Export, error) {
 	var ex Export
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimSuffix(base, "/")+"/api/export", nil)
+	u := strings.TrimSuffix(base, "/") + "/api/export"
+	if !since.IsZero() {
+		u += "?since=" + url.QueryEscape(since.UTC().Format(time.RFC3339))
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
 	if err != nil {
 		return ex, err
 	}

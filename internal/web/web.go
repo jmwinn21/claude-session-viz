@@ -120,11 +120,31 @@ func Handler(m *model.Model) http.Handler {
 			http.Error(w, "this csviz does not share its sessions (config.toml: share = true and a token)", http.StatusForbidden)
 			return
 		}
-		out := model.Export{Machine: model.Hostname(), Sessions: []*parse.Session{}}
-		for _, row := range m.Snap().Rows {
-			if row.S.Machine == "" {
-				out.Sessions = append(out.Sessions, row.S)
+		// ?since=RFC3339: only sessions active since then, plus every id, so a peer that already
+		// has the rest downloads a few sessions instead of all of them.
+		var since time.Time
+		if v := r.URL.Query().Get("since"); v != "" {
+			if since, err = time.Parse(time.RFC3339, v); err != nil {
+				http.Error(w, "since: want an RFC 3339 time", http.StatusBadRequest)
+				return
 			}
+		}
+		s := m.Snap()
+		out := model.Export{Machine: model.Hostname(), Sessions: []*parse.Session{}, AsOf: s.At}
+		if !since.IsZero() {
+			out.IDs = []string{}
+		}
+		for _, row := range s.Rows {
+			if row.S.Machine != "" {
+				continue
+			}
+			if !since.IsZero() {
+				out.IDs = append(out.IDs, row.S.ID)
+				if row.S.End.Before(since) {
+					continue
+				}
+			}
+			out.Sessions = append(out.Sessions, row.S)
 		}
 		writeJSON(w, out)
 	})

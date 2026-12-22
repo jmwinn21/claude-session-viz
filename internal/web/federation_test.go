@@ -50,7 +50,20 @@ func TestFederation(t *testing.T) {
 	if len(s.Rows) == 0 || s.Rows[0].S.Machine != model.Hostname() {
 		t.Fatalf("peer sessions not merged and tagged: %d rows", len(s.Rows))
 	}
+	// A second Refresh asks only for what changed and keeps the sessions it already has.
+	n := len(s.Rows)
+	if err := b.Refresh(); err != nil || len(b.Snap().Rows) != n {
+		t.Fatalf("incremental peer sync lost sessions: %d, want %d (%v)", len(b.Snap().Rows), n, err)
+	}
+	req := httptest.NewRequest("GET", "/api/export?since=2999-01-01T00:00:00Z", nil)
+	req.Header.Set("Authorization", "Bearer shared-token")
 	w := httptest.NewRecorder()
+	Protect(Handler(a), "shared-token").ServeHTTP(w, req)
+	var since model.Export
+	if json.Unmarshal(w.Body.Bytes(), &since); len(since.Sessions) != 0 || len(since.IDs) != n || since.AsOf.IsZero() {
+		t.Fatalf("export since: %d sessions, %d ids (want 0, %d), as_of %v", len(since.Sessions), len(since.IDs), n, since.AsOf)
+	}
+	w = httptest.NewRecorder()
 	Handler(b).ServeHTTP(w, httptest.NewRequest("GET", "/api/export", nil))
 	var ex model.Export
 	if json.Unmarshal(w.Body.Bytes(), &ex); w.Code != http.StatusOK || len(ex.Sessions) != 0 {
