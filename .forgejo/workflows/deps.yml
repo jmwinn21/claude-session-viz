@@ -1,0 +1,58 @@
+# Monthly: list available updates for direct deps + Go toolchain, test with them applied,
+# run govulncheck, and open/update one "Monthly dependency check: YYYY-MM" issue (one issue a month).
+# Report only: never opens PRs or touches go.mod on main. Uses the job's github.token (needs issue write).
+# Manual run: Actions > deps > Run workflow.
+name: deps
+on:
+  schedule:
+    - cron: "0 10 1 * *"
+  workflow_dispatch:
+jobs:
+  deps:
+    runs-on: docker
+    container: golang:1.27
+    env:
+      GOMODCACHE: /gocache/mod
+      GOCACHE: /gocache/build
+    steps:
+      - name: checkout
+        run: |
+          git init -q . && git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
+          git -c http.extraHeader="Authorization: token ${{ github.token }}" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+      - name: report
+        run: |
+          {
+            echo "Toolchain: \`$(go version | cut -d' ' -f3)\`, latest stable: \`$(curl -fsS 'https://go.dev/VERSION?m=text' | head -1)\`"
+            echo; echo "Direct dependencies (current, then available update):"; echo; echo '```'
+            go list -m -u -f '{{if and (not .Indirect) (not .Main)}}{{.Path}} {{.Version}}{{with .Update}} -> {{.Version}}{{end}}{{end}}' all | grep .
+            echo '```'
+          } > report.md
+          if out=$(go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./... 2>&1); then
+            echo "govulncheck: no known vulnerabilities." >> report.md
+          else
+            { echo "govulncheck **found problems**:"; echo '```'; echo "$out" | tail -40; echo '```'; } >> report.md
+          fi
+          if go get -u ./... && go mod tidy && go test -count=1 ./... > test.log 2>&1; then
+            echo "Tests **pass** with all updates applied." >> report.md
+          else
+            { echo "Tests **fail** with updates applied:"; echo '```'; tail -30 test.log; echo '```'; } >> report.md
+          fi
+          echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_number }}" >> report.md
+          cat report.md
+      - name: open or update issue
+        run: |
+          grep -q -e ' -> ' -e 'found problems' -e '\*\*fail\*\*' report.md || { echo "all current, no issue"; exit 0; }
+          api="${{ github.server_url }}/api/v1/repos/${{ github.repository }}"
+          auth="Authorization: token ${{ github.token }}"
+          body=$(sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\t/\\t/g' report.md | awk '{printf "%s\\n", $0}')
+          call() { code=$(curl -sS -o resp.json -w '%{http_code}' -H "$auth" -H 'Content-Type: application/json' "$@"); echo "HTTP $code"; case $code in 2*) ;; *) cat resp.json; exit 1;; esac; }
+          title="Monthly dependency check: $(date -u +%Y-%m)"
+          call -G --data-urlencode "q=$title" "$api/issues?state=open&type=issues"
+          # exact-title match (search is fuzzy): last "number" seen before the matching "title"
+          n=$(grep -o '"number":[0-9]*\|"title":"[^"]*"' resp.json | awk -F: -v t="\"title\":\"$title\"" '/^"number"/{n=$2;next} $0==t{print n; exit}' || true)
+          if [ -n "$n" ]; then
+            call -X PATCH -d "{\"body\":\"$body\"}" "$api/issues/$n" && echo "updated #$n"
+          else
+            call -X POST -d "{\"title\":\"$title\",\"body\":\"$body\"}" "$api/issues" && echo "opened issue"
+          fi

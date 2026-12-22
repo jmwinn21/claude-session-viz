@@ -523,6 +523,9 @@ make tui       # rebuild, then run ./bin/csviz
 make install   # rebuild and replace the installed csviz
 ```
 
+This GitHub repo is a read-only mirror: development happens on a private Forgejo, where CI
+checks every change. Releases are still built here from the mirrored tags.
+
 See [AGENTS.md](AGENTS.md) for the layout of the code and [docs/indexing.md](docs/indexing.md) for
 how vaults are indexed.
 

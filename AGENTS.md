@@ -16,6 +16,12 @@ make mod     # link herdr/csviz into Herdr's mods folder and run herdr-app check
 go vet ./...
 ```
 
+Development happens on a private Forgejo; GitHub is a read-only mirror of `main` (and its tags).
+`main` there takes changes only through a PR, which must pass `.forgejo/workflows/ci.yml` (vet,
+test, govulncheck, `make tui windows`; also weekly). `deps.yml` opens one issue a month when
+dependencies or the Go toolchain have updates. Tag pushes still build the release binaries on
+GitHub (`.github/workflows/release.yml`) once the mirror syncs.
+
 Try changes against a scratch archive so the real one is untouched:
 `go run ./cmd/csviz serve --store /tmp/csviz-test.db --vault internal/link/testdata/vault`.
 

@@ -1,0 +1,26 @@
+# Runs on the owner's user-level Forgejo runner (registered for all of the owner's repos).
+name: ci
+on:
+  # No push trigger: every change reaches main through a PR, which already ran CI.
+  pull_request: # every PR, docs too: main requires this check to pass
+  schedule:
+    - cron: "0 9 * * 1" # weekly: catch new vulns in deps
+jobs:
+  test:
+    runs-on: docker
+    container: golang:1.27
+    env:
+      # forgejo-gocache volume mounted by the runner (container.options), so runs are warm.
+      GOMODCACHE: /gocache/mod
+      GOCACHE: /gocache/build
+    steps:
+      # golang image has git but no node, so no JS checkout action.
+      - name: checkout
+        run: |
+          git init -q . && git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
+          git -c http.extraHeader="Authorization: token ${{ github.token }}" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+      - run: go vet ./...
+      - run: go test -count=1 ./... # herdr/graph_test.go skips: no herdr-app in the image
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - run: make tui windows # the static and Windows builds need no cgo; the desktop build needs GTK
