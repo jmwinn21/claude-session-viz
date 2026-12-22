@@ -3,10 +3,13 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"csviz/internal/model"
+	"csviz/internal/web"
 )
 
 // digest writes a Markdown note of the last days' sessions, by default into the first vault's
@@ -60,4 +63,18 @@ func sessionNote(m *model.Model, id, out string) error {
 	}
 	fmt.Println("wrote", path)
 	return nil
+}
+
+// ask starts Claude Code on one area's data (web.Ask) in this terminal and waits for it.
+func ask(m *model.Model, pos []string) error {
+	if len(pos) == 0 {
+		return fmt.Errorf("usage: csviz ask cost|tools|insights|session [SESSION_ID]")
+	}
+	argv, dir, err := web.Ask(m, pos[0], strings.Join(pos[1:], " "))
+	if err != nil {
+		return err
+	}
+	c := exec.Command(argv[0], argv[1:]...)
+	c.Dir, c.Stdin, c.Stdout, c.Stderr = dir, os.Stdin, os.Stdout, os.Stderr
+	return c.Run()
 }

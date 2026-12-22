@@ -79,6 +79,7 @@ csviz set '{"theme":"dark"}'  # change settings (keys: theme, palette, font, vau
 csviz open NOTE_ID          # open a note (id from /api/session or /api/graph) with your viewer
 csviz digest                # write a note of the last 7 days' sessions into <first vault>/csviz/
 csviz note SESSION_ID       # write one session as a note into <first vault>/csviz/sessions/
+csviz ask cost              # start Claude Code on the Cost data, asking for improvements (also tools, insights, session ID)
 ```
 
 The desktop window and `serve` open at once and fill in when the import finishes. Every front end
@@ -248,6 +249,18 @@ browser, Herdr), `N` in the TUI or `csviz note SESSION_ID`: its cost, task type,
 what it cost and the notes it touched or matched as `[[wikilinks]]`, in
 `<first vault>/csviz/sessions/DATE TITLE.md`. Saving it again replaces the note. `--out` works as
 for the digest.
+
+### Ask Claude for improvements
+
+**Ask Claude for improvements** on the Cost, Tools, Insights and Session views (`A` in the TUI)
+starts Claude Code on that view's data: csviz writes it to `ask-AREA.json` in your cache folder
+(`~/.cache/csviz/` on Linux) and passes a prompt that asks for 3 to 5 concrete changes (a
+CLAUDE.md line, a skill, a permission rule, a hook, a model choice), each with the numbers behind
+it, and to ask before editing anything. The Herdr mod opens it in a new tab and the TUI runs it in
+place; the desktop and browser views copy the command (`csviz ask cost`, `csviz ask session ID`)
+to paste in a terminal. A session's ask runs in that session's folder, the others in your home
+folder. It covers the whole archive, not the date range, and needs `claude` on your PATH. The data
+goes to Claude like any prompt you type.
 
 ### Diagnostic logs
 
@@ -463,7 +476,8 @@ list connect sessions that share notes.
 `tab`/`shift+tab` switch view (the last one is Live), `/` filter (3+ letters also search prompts),
 `F`/`T` from and to date (Enter applies), `D` quick ranges, `x` clear the dates and the filter,
 `enter` open session, `esc` back, `1`-`9` open that note in your viewer, `R` resume the session in
-Claude Code, `N` save the session as a vault note, `t` set the session's task type by hand (then a letter; `a` goes back to the rules),
+Claude Code, `N` save the session as a vault note, `A` ask Claude for improvements from the view's
+data (Session, Cost, Tools; Insights from the others), `t` set the session's task type by hand (then a letter; `a` goes back to the rules),
 `E` edit `tasks.toml` in `$VISUAL` or `$EDITOR` (an edit that doesn't load is undone and kept as
 `tasks.toml.rejected`), `r` import new sessions, `q` quit.
 

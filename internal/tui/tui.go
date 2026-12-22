@@ -24,6 +24,7 @@ import (
 	"csviz/internal/parse"
 	"csviz/internal/stats"
 	"csviz/internal/task"
+	"csviz/internal/web"
 )
 
 var (
@@ -40,6 +41,7 @@ var (
 
 type refreshed struct{ err error }
 type resumed struct{ err error }
+type asked struct{ err error }
 type liveTick struct{}
 
 const liveTab = 4
@@ -212,6 +214,12 @@ func (u *ui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case edited:
 		u.status = msg.status
 		return u, func() tea.Msg { return refreshed{u.m.Refresh()} }
+	case asked:
+		u.status = "back from Claude"
+		if msg.err != nil {
+			u.status = "ask failed: " + msg.err.Error()
+		}
+		return u, nil
 	case resumed:
 		u.status = "back from the resumed session"
 		if msg.err != nil {
@@ -337,6 +345,24 @@ func (u *ui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			c := exec.Command(name, args...)
 			c.Dir = r.S.Project
 			return u, tea.ExecProcess(c, func(err error) tea.Msg { return resumed{err} })
+		case k == "A": // Claude Code on this view's data: Session, Cost, Tools; the rest ask about Insights
+			area, id := "insights", ""
+			switch tabNames[u.tab] {
+			case "Session":
+				area, id = "session", u.curID
+			case "Cost":
+				area = "cost"
+			case "Tools":
+				area = "tools"
+			}
+			argv, dir, err := web.Ask(u.m, area, id)
+			if err != nil {
+				u.status = "ask: " + err.Error()
+				return u, nil
+			}
+			c := exec.Command(argv[0], argv[1:]...)
+			c.Dir = dir
+			return u, tea.ExecProcess(c, func(err error) tea.Msg { return asked{err} })
 		case k == "N" && u.tab == 1:
 			if path, err := u.m.SaveSessionNote(u.curID, ""); err != nil {
 				u.status = "note not saved: " + err.Error()
@@ -393,7 +419,7 @@ func (u *ui) View() string {
 			body = heatmap(snap) + body
 		}
 	}
-	help := "tab: switch  /: filter (3+ letters search prompts too)  F/T: from/to date  D: quick ranges  x: clear filters  enter: open  esc: back  1-9: open note  R: resume in its harness  N: save as a vault note  t: set task type  E: edit task types  r: refresh  q: quit"
+	help := "tab: switch  /: filter (3+ letters search prompts too)  F/T: from/to date  D: quick ranges  x: clear filters  enter: open  esc: back  1-9: open note  R: resume in its harness  N: save as a vault note  A: ask Claude about this view  t: set task type  E: edit task types  r: refresh  q: quit"
 	return lipgloss.JoinHorizontal(lipgloss.Top, tabs...) + "\n" + body + "\n" + dimT.Render(u.status+"   "+help)
 }
 

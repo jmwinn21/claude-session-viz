@@ -64,7 +64,8 @@ func main() {
        csviz set JSON                              change settings, e.g. '{"ignore_skills":["daily-brief"]}'
        csviz open NOTE_ID                          open a note (id from /api/session) with the viewer from Settings
        csviz digest [--days 7] [--out PATH|-]      write a note of recent sessions to <first vault>/csviz/
-       csviz note SESSION_ID [--out PATH|-]        write one session as a note to <first vault>/csviz/sessions/`)
+       csviz note SESSION_ID [--out PATH|-]        write one session as a note to <first vault>/csviz/sessions/
+       csviz ask cost|tools|insights|session [ID]  start Claude Code on that data, asking for improvements`)
 		fs.PrintDefaults()
 	}
 	cfgPath := fs.String("config", config.DefaultPath(), "config file")
@@ -148,6 +149,8 @@ func main() {
 		err = post(m, "/api/open", string(b))
 	case "digest":
 		err = digest(m, cfg.Vaults, *days, *out)
+	case "ask":
+		err = ask(m, pos)
 	case "note":
 		err = sessionNote(m, strings.Join(pos, " "), *out)
 	case "serve":

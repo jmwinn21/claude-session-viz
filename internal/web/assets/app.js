@@ -36,7 +36,15 @@ function show(tab) {
 }
 document.querySelectorAll('nav [data-tab]').forEach(b => (b.onclick = () => show(b.dataset.tab)));
 
+// askBtn: copies `csviz ask AREA`, which starts Claude Code on that view's data to suggest improvements
+const askBtn = (area, id) => `<p class="ask"><button class="btn" data-ask="${esc(['csviz ask', area, id].filter(Boolean).join(' '))}" title="Copies a command that starts Claude Code on this view's data (written to a file it reads) and asks it for 3 to 5 concrete improvements: a CLAUDE.md line, a skill, a permission rule, a model choice. Paste it in a terminal.">Ask Claude for improvements</button></p>`;
+
 document.addEventListener('click', e => {
+  const ask = e.target.closest('button[data-ask]');
+  if (ask) {
+    const done = t => { ask.textContent = t; setTimeout(() => (ask.textContent = 'Ask Claude for improvements'), 2500); };
+    return void (navigator.clipboard?.writeText(ask.dataset.ask).then(() => done('Copied: paste it in a terminal'), () => done(ask.dataset.ask)) ?? done(ask.dataset.ask));
+  }
   const a = e.target.closest('[data-file]'), na = e.target.closest('a[data-note]'), sa = e.target.closest('a[data-sid]'), tr = e.target.closest('tr[data-id]');
   if (a) { e.preventDefault(); openFile(a.dataset.file); }
   else if (na) { e.preventDefault(); openNote(na.dataset.note); }
@@ -263,6 +271,7 @@ async function openSession(id) {
   $('#session').innerHTML = `<h2>${esc(sm.title)}${sm.archived ? ' <span class="tag">archived</span>' : ''}</h2>
     <p class="meta">${[tip(esc(HARNESS[sm.harness] || sm.harness || 'Claude Code'), 'harness'), sm.machine ? tip('@' + esc(sm.machine), 'machine') : '', tip(esc(sm.project), 'project'), tip(esc(sm.start), 'start'), tip(dur(sm.durationSec), 'duration'), tip(usd(sm.cost), 'cost'), tip(`${tok(sm.tokens)} tokens`, 'tokens'), tip(`${(sm.cacheHit * 100).toFixed(0)}% cache hits`, 'cache')].filter(Boolean).join('')}</p>
     <p class="resume"><code id="rcmd" title="${esc(SHELP.resume)}">${esc(d.resume)}</code><button class="btn" id="rcopy" title="Copy it to the clipboard, then paste it in a terminal">Copy resume command</button> <button class="btn" id="savenote" title="Write this session (prompts with their cost, task type, linked notes) as a Markdown note in your first vault's csviz/sessions folder">Save as a vault note</button> <small class="dim" id="notemsg"></small></p>
+    ${askBtn('session', id)}
     ${on('session.context') ? contextChart(d.session.Turns || [], d.turnCost || []) : ''}
     ${on('session.replay') ? `<p class="replay"><label title="${esc(SHELP.replay)}">Replay <input type="range" id="rslider" min="0" max="1000" value="1000" aria-label="Replay the session up to a point in time"></label> <span id="rlabel" class="dim" title="${esc(SHELP.turns)}">Whole session</span></p>` : ''}
     <div class="cols"><div><label title="${esc(SHELP.tools)}"><input type="checkbox" id="showtools"> Show tool calls (${(d.session.Tools || []).length})</label>${timeline(d.session, d.promptCost)}</div>
@@ -373,7 +382,7 @@ function drawCost(st) {
   const total = byDay.reduce((a, d) => a + d.Cost, 0);
   const u = byDay.reduce((a, d) => { for (const k in d.Usage) a[k] = (a[k] || 0) + d.Usage[k]; return a; }, {});
   const hit = (u.CacheRead || 0) / ((u.Input || 0) + (u.CacheRead || 0) + (u.CacheWrite5m || 0) + (u.CacheWrite1h || 0) || 1);
-  $('#cost').innerHTML = `<div class="tiles"><div><small>Total cost</small><b>${usd(total)}</b></div><div><small>Output tokens</small><b>${tok(u.Output || 0)}</b></div><div><small>Input served from cache</small><b>${(hit * 100).toFixed(0)}%</b></div></div>
+  $('#cost').innerHTML = askBtn('cost') + `<div class="tiles"><div><small>Total cost</small><b>${usd(total)}</b></div><div><small>Output tokens</small><b>${tok(u.Output || 0)}</b></div><div><small>Input served from cache</small><b>${(hit * 100).toFixed(0)}%</b></div></div>
     ${on('cost.day') ? `<h3>Cost per day, last 30 days with sessions</h3>${bars(byDay.slice(-30), d => d.Key, d => d.Cost, usd)}` : ''}
     ${on('cost.cache') ? `<h3>Input served from cache, per day</h3><p class="dim">A drop often follows a change to CLAUDE.md, plugins or hooks.</p>${bars(byDay.slice(-30), d => d.Key, d => cacheHit(d.Usage), pct)}` : ''}
     ${on('cost.hours') ? `<h3>Cost by hour of the week</h3>${hoursMap(st.hours)}` : ''}
@@ -403,7 +412,7 @@ function flowMatrix(flow) {
 }
 
 function drawTools(st) {
-  $('#tools').innerHTML = `<h3>Tool calls</h3><table><thead><tr><th>Tool</th><th class="num">Calls</th><th class="num">Failed</th><th class="num">Median time</th></tr></thead><tbody>${(st.tools || []).map(t =>
+  $('#tools').innerHTML = askBtn('tools') + `<h3>Tool calls</h3><table><thead><tr><th>Tool</th><th class="num">Calls</th><th class="num">Failed</th><th class="num">Median time</th></tr></thead><tbody>${(st.tools || []).map(t =>
     `<tr><td>${esc(t.Name)}</td><td class="num">${t.Calls}</td><td class="num">${t.Errors ? `<span class="err">${t.Errors} (${((100 * t.Errors) / t.Calls).toFixed(0)}%)</span>` : 0}</td><td class="num">${(t.Median / 1e9).toFixed(1)}s</td></tr>`).join('')}</tbody></table>
     ${on('tools.flow') ? `<h3>Tool flow</h3><p class="dim">How often one tool follows another. The diagonal is the same tool again, often a retry.</p>${flowMatrix(st.flow || [])}` : ''}
     ${on('tools.skills') ? `<h3>Skills and slash commands</h3>${(st.skills || []).length ? `<table><thead><tr><th>Skill</th><th class="num">Sessions</th><th class="num">Cost of those sessions</th><th>Last run</th></tr></thead><tbody>${st.skills.map(k =>
@@ -716,7 +725,7 @@ function weeksHTML(w) {
 function drawInsights(st) {
   const allow = (st.allow || []).map(a => a.Rule);
   const tk = st.tasks || { types: [], total: 0, unclassified: 0, unclassifiedRows: [] };
-  $('#insights').innerHTML = (on('insights.trends') ? weeksHTML(st.weeks) : '') + (on('insights.tasks') ? `<h2>Task types</h2><p class="dim">${tk.total - tk.unclassified} of ${tk.total} sessions (${pct(tk.total ? (tk.total - tk.unclassified) / tk.total : 0)}) have a task type. Types and their words come from ${tk.file ? `<code>${esc(tk.file)}</code>` : 'the defaults'}; edit it to add or certify types. Click a type to list its sessions.</p>
+  $('#insights').innerHTML = askBtn('insights') + ((on('insights.trends') ? weeksHTML(st.weeks) : '') + (on('insights.tasks') ? `<h2>Task types</h2><p class="dim">${tk.total - tk.unclassified} of ${tk.total} sessions (${pct(tk.total ? (tk.total - tk.unclassified) / tk.total : 0)}) have a task type. Types and their words come from ${tk.file ? `<code>${esc(tk.file)}</code>` : 'the defaults'}; edit it to add or certify types. Click a type to list its sessions.</p>
     <table><thead><tr><th>Type</th><th>Broader</th><th class="num">Sessions</th><th class="num">Cost</th><th>Status</th></tr></thead><tbody>${tk.types.map(x =>
       `<tr data-task="${esc(x.id)}"><td>${esc(x.label)}</td><td>${esc(x.broader)}</td><td class="num">${x.sessions}</td><td class="num">${usd(x.cost)}</td><td>${x.certified ? 'certified' : '<span class="dim">draft</span>'}</td></tr>`).join('')}</tbody></table>
     <h3>Unclassified sessions</h3>${tk.unclassifiedRows.length ? `<p class="dim">The newest ${tk.unclassifiedRows.length} of ${tk.unclassified}. Words they share are candidates for a type's <code>alt</code> list.</p><table><thead><tr><th>Start</th><th>Project</th><th>Title</th><th class="num">Cost</th></tr></thead><tbody>${tk.unclassifiedRows.map(s =>
@@ -729,7 +738,7 @@ function drawInsights(st) {
     (on('insights.failures') ? `<h2>Failing tool calls</h2><p class="dim">Failed calls grouped by tool and command, with the latest error.</p>
     ${(st.failures || []).length ? `<table><thead><tr><th>Tool</th><th>Command</th><th class="num">Failed</th><th class="num">Sessions</th><th>Latest</th><th>Error</th></tr></thead><tbody>${st.failures.map(f =>
       `<tr><td>${esc(f.Tool)}</td><td><code>${esc(f.Key)}</code></td><td class="num">${f.N}</td><td class="num">${f.Sessions}</td><td>${esc(f.Last)}</td><td><small>${esc(f.Error)}</small></td></tr>`).join('')}</tbody></table>` : '<p class="dim">No tool call failed.</p>'}` : '') ||
-    '<p class="dim">Every Insights section is hidden. Turn them on in Settings.</p>';
+    '<p class="dim">Every Insights section is hidden. Turn them on in Settings.</p>');
   if ($('#allowcopy')) $('#allowcopy').onclick = () => navigator.clipboard?.writeText(JSON.stringify(allow, null, 2)).then(() => ($('#allowcopy').textContent = 'Copied'));
 }
 

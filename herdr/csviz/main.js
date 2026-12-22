@@ -276,6 +276,13 @@ export default class Csviz extends View {
     });
   }
 
+  // askBtn opens a Herdr tab running `csviz ask AREA [ID]`: Claude Code reads that view's data and
+  // suggests improvements.
+  askBtn(area, id, folder) {
+    return btn(`ask-${area}`, "Ask Claude for improvements", false, () => run("tab.new", { name: `Ask Claude: ${area}`, ...(folder ? { folder } : {}), argv: [this.bin, "ask", area, ...(id ? [id] : [])] }))
+      .tooltip("Open a tab with Claude Code reading this view's data (written to a file) and asking for 3 to 5 concrete improvements: a CLAUDE.md line, a skill, a permission rule, a model choice");
+  }
+
   // saveNote writes the open session as a note in the first vault (csviz note ID).
   saveNote(id, cx) {
     this.noteNotice = "Saving…";
@@ -387,6 +394,7 @@ export default class Csviz extends View {
     const side = v_flex().w(280).flex_none().gap(6).children([
       btn("resume", "Resume in a new tab", true, () => run("tab.new", { name: sm.title.slice(0, 30), folder: s.Project, argv: d.resumeArgv || ["claude", "--resume", s.ID] })).tooltip("Open a Herdr tab in the session's folder running its harness's resume command, to carry on where it stopped"),
       btn("savenote", "Save as a vault note", false, (_e, cx) => this.saveNote(sm.id, cx)).tooltip("Write this session (prompts with their cost, task type, linked notes) as a Markdown note in your first vault's csviz/sessions folder"),
+      this.askBtn("session", sm.id, s.Project),
       this.noteNotice ? div().text_size(11).text_color(t.muted).child(this.noteNotice) : null,
       on("view.explore") && on("explore.compare") ? btn("cmp-add", this.cmp.includes(sm.id) ? "In compare" : `Compare (${this.cmp.length}/2)`, this.cmp.includes(sm.id), (_e, cx) => this.addCompare(sm.id, cx)).tooltip("Pick two sessions to see side by side on the Explore tab") : null,
       ...(on("sessions.task") ? [head3("Task", SHELP.task), d.task?.why?.length
@@ -452,6 +460,7 @@ export default class Csviz extends View {
     const hit = (u.CacheRead || 0) / ((u.Input || 0) + (u.CacheRead || 0) + (u.CacheWrite5m || 0) + (u.CacheWrite1h || 0) || 1);
     const byProject = [...(st.byProject || [])].sort((a, b) => b.Cost - a.Cost);
     return v_flex().id("cost").size_full().overflow_y_scrollbar().p(20).gap(8).children([
+      h_flex().child(this.askBtn("cost")),
       h_flex().gap(40).children([figure(t, "Total cost", usd(total)), figure(t, "Output tokens", tok(u.Output || 0)), figure(t, "Input served from cache", Math.round(hit * 100) + "%")]),
       ...(on("cost.day") ? [head3("Cost per day, last 30 days with sessions"), bars(t, byDay.slice(-30).map((d) => [d.Key, d.Cost]), usd)] : []),
       ...(on("cost.cache") ? [head3("Input served from cache, per day"), bars(t, byDay.slice(-30).map((d) => [d.Key, cacheHit(d.Usage)]), (v) => Math.round(v * 100) + "%")] : []),
@@ -475,6 +484,7 @@ export default class Csviz extends View {
   tools(t) {
     const st = this.stats;
     return v_flex().id("tools").size_full().overflow_y_scrollbar().p(20).gap(4).children([
+      h_flex().child(this.askBtn("tools")),
       head3("Tool calls"),
       h_flex().gap(14).px(8).text_size(12).text_color(t.dim).children([div().flex_1().child("Tool"), div().w(70).text_right().child("Calls"), div().w(90).text_right().child("Failed"), div().w(90).text_right().child("Median time")]),
       ...(st.tools || []).map((x) => h_flex().gap(14).px(8).py(3).border_b(1).border_color(t.border).children([
@@ -577,6 +587,7 @@ export default class Csviz extends View {
       div().w(80).text_right().child(usd(x.cost)), div().w(80).text_right().text_color(t.dim).child(usd(x.prevCost)),
       div().w(80).text_right().text_color(x.cost > x.prevCost ? t.blocked : t.dim).child(delta(x.cost, x.prevCost))]));
     return v_flex().id("insights").size_full().overflow_y_scrollbar().p(20).gap(4).children([
+      h_flex().child(this.askBtn("insights")),
       ...(on("insights.trends") && wk ? [head3("This week against last week"),
         div().text_color(t.dim).child(`The 7 days to ${wk.end} (the newest session) against the 7 before: ${wk.total.sessions} sessions (${wk.total.prevSessions}), ${usd(wk.total.cost)} (${usd(wk.total.prevCost)}, ${delta(wk.total.cost, wk.total.prevCost)}), cache hits ${Math.round(100 * wk.total.cacheHit)}% (${Math.round(100 * wk.total.prevCacheHit)}%). Columns: sessions (week before), cost, week before, change.`),
         ...(wk.tasks?.length ? [div().pt(4).font_semibold().child("By task type"), ...trend("wt", wk.tasks)] : []),
