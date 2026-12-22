@@ -436,6 +436,28 @@ If csviz lives somewhere else, the mod asks for its path and remembers it.
 
 Each machine keeps its own archive of its own sessions.
 
+To update a machine: `git pull && make install` in the repo, then restart whatever runs csviz
+(`systemctl --user restart csviz` with the unit below; otherwise quit and start `csviz serve` or
+`csviz app` again). The Herdr mod is a link to the repo, so it is current after the pull.
+
+To keep `csviz serve` running on Linux, save this as `~/.config/systemd/user/csviz.service`, then
+run `systemctl --user enable --now csviz` (and `loginctl enable-linger $USER` to keep it running
+while you are logged out):
+
+```ini
+[Unit]
+Description=csviz serve
+After=network.target
+
+[Service]
+ExecStart=%h/.local/bin/csviz serve
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
+```
+
 ## Sessions from other machines
 
 One csviz can show every machine's sessions: each machine runs `csviz serve` (behind
