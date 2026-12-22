@@ -102,7 +102,7 @@ export default class Csviz extends View {
     this.bin = localStorage.getItem("bin") || "csviz";
     this.kinds = new Set(KINDS.map((k) => k[0]));
     // the graph's edges and nodes are retained views, rebuilt only when what they show changes
-    this.gEdges = cx.new(GraphEdges, { owner: this }); this.gNodes = cx.new(GraphNodes, { owner: this }); this.gLit = cx.new(GraphLit, { owner: this });
+    this.gEdges = cx.new(GraphEdges, { owner: this }); this.gNodes = cx.new(GraphNodes, { owner: this }); this.gHot = cx.new(GraphHot, { owner: this }); this.gLit = cx.new(GraphLit, { owner: this });
     this.cmp = []; this.cmpData = null; this.laneDays = 0; // Explore: sessions to compare, swimlane range (0 = all)
     this.types = new Set(TYPES.map((k) => k[0])); // node types shown in the graph
     this.minLinks = 2; this.labels = "some"; this.quiet = false; // graph noise controls, as in the desktop UI
@@ -280,9 +280,15 @@ export default class Csviz extends View {
 
   // askBtn opens a Herdr tab running `csviz ask AREA [ID]`: Claude Code reads that view's data and
   // suggests improvements.
-  askBtn(area, id, folder) {
-    return btn(`ask-${area}`, "Ask Claude for improvements", false, () => run("tab.new", { name: `Ask Claude: ${area}`, ...(folder ? { folder } : {}), argv: [this.bin, "ask", area, ...(id ? [id] : [])] }))
-      .tooltip("Open a tab with Claude Code reading this view's data (written to a file) and asking for 3 to 5 concrete improvements: a CLAUDE.md line, a skill, a permission rule, a model choice");
+  askBtn(area, id, folder, label = "Ask Claude for improvements") {
+    return btn(`ask-${area}`, label, false, () => run("tab.new", { name: `Ask Claude: ${area}`, ...(folder ? { folder } : {}), argv: [this.bin, "ask", area, ...(id ? [id] : [])] }))
+      .tooltip(area.includes(".") ? "Open a tab with Claude Code reading this section's data alone and asking how to improve it"
+        : "Open a tab with Claude Code reading this view's data (written to a file) and asking for 3 to 5 concrete improvements: a CLAUDE.md line, a skill, a permission rule, a model choice");
+  }
+
+  // askHead: a section heading with an Ask Claude button for that section's data (area: its feature id)
+  askHead(area, text, tip) {
+    return h_flex().gap(10).items_end().children([head3(text, tip), div().pb(2).child(this.askBtn(area, "", "", "Ask Claude"))]);
   }
 
   // saveNote writes the open session as a note in the first vault (csviz note ID).
@@ -464,16 +470,16 @@ export default class Csviz extends View {
     return v_flex().id("cost").size_full().overflow_y_scrollbar().p(20).gap(8).children([
       h_flex().child(this.askBtn("cost")),
       h_flex().gap(40).children([figure(t, "Total cost", usd(total)), figure(t, "Output tokens", tok(u.Output || 0)), figure(t, "Input served from cache", Math.round(hit * 100) + "%")]),
-      ...(on("cost.day") ? [head3("Cost per day, last 30 days with sessions"), bars(t, byDay.slice(-30).map((d) => [d.Key, d.Cost]), usd)] : []),
-      ...(on("cost.cache") ? [head3("Input served from cache, per day"), bars(t, byDay.slice(-30).map((d) => [d.Key, cacheHit(d.Usage)]), (v) => Math.round(v * 100) + "%")] : []),
-      ...(on("cost.hours") && st.hours ? [head3("Cost by hour of the week"), hoursMap(t, st.hours)] : []),
-      ...(on("cost.project") ? [head3("Cost per project"), bars(t, byProject.map((d) => [base(d.Key), d.Cost]), usd)] : []),
-      ...(on("cost.model") ? [head3("Cost per model"), bars(t, (st.byModel || []).map((d) => [`${d.Key.replace(/^claude-/, "")} · ${plural(d.Sessions, "session")}`, d.Cost]), usd)] : []),
-      ...(on("cost.prompts") ? [head3("Most expensive prompts"), div().text_color(t.dim).child("Each prompt's cost covers every turn until your next prompt, subagents included."),
+      ...(on("cost.day") ? [this.askHead("cost.day", "Cost per day, last 30 days with sessions"), bars(t, byDay.slice(-30).map((d) => [d.Key, d.Cost]), usd)] : []),
+      ...(on("cost.cache") ? [this.askHead("cost.cache", "Input served from cache, per day"), bars(t, byDay.slice(-30).map((d) => [d.Key, cacheHit(d.Usage)]), (v) => Math.round(v * 100) + "%")] : []),
+      ...(on("cost.hours") && st.hours ? [this.askHead("cost.hours", "Cost by hour of the week"), hoursMap(t, st.hours)] : []),
+      ...(on("cost.project") ? [this.askHead("cost.project", "Cost per project"), bars(t, byProject.map((d) => [base(d.Key), d.Cost]), usd)] : []),
+      ...(on("cost.model") ? [this.askHead("cost.model", "Cost per model"), bars(t, (st.byModel || []).map((d) => [`${d.Key.replace(/^claude-/, "")} · ${plural(d.Sessions, "session")}`, d.Cost]), usd)] : []),
+      ...(on("cost.prompts") ? [this.askHead("cost.prompts", "Most expensive prompts"), div().text_color(t.dim).child("Each prompt's cost covers every turn until your next prompt, subagents included."),
         ...(st.topPrompts || []).slice(0, 15).map((p, i) => h_flex().id(`tp-${i}`).gap(14).px(8).py(4).rounded(4).hover((x) => x.bg(t.hover)).cursor_pointer()
           .on_click((_e, cx) => this.openSession(p.Session, cx))
           .children([div().w(64).text_right().child(usd(p.Cost)), div().flex_1().truncate().child(p.Text), div().w(118).text_color(t.dim).child(p.Time)]))] : []),
-      on("cost.top") ? head3("Most expensive sessions") : null,
+      on("cost.top") ? this.askHead("cost.top", "Most expensive sessions") : null,
       ...(on("cost.top") ? st.top || [] : []).map((s) => h_flex().id(`top-${s.id}`).gap(14).px(8).py(4).rounded(4).hover((x) => x.bg(t.hover)).cursor_pointer()
         .on_click((_e, cx) => this.openSession(s.id, cx))
         .children([div().w(64).text_right().child(usd(s.cost)), div().flex_1().truncate().child(s.title), div().w(140).truncate().text_color(t.muted).child(base(s.project)), div().w(118).text_color(t.dim).child(s.start)])),
@@ -487,15 +493,15 @@ export default class Csviz extends View {
     const st = this.stats;
     return v_flex().id("tools").size_full().overflow_y_scrollbar().p(20).gap(4).children([
       h_flex().child(this.askBtn("tools")),
-      head3("Tool calls"),
+      this.askHead("tools.calls", "Tool calls"),
       h_flex().gap(14).px(8).text_size(12).text_color(t.dim).children([div().flex_1().child("Tool"), div().w(70).text_right().child("Calls"), div().w(90).text_right().child("Failed"), div().w(90).text_right().child("Median time")]),
       ...(st.tools || []).map((x) => h_flex().gap(14).px(8).py(3).border_b(1).border_color(t.border).children([
         div().flex_1().child(x.Name), div().w(70).text_right().child(String(x.Calls)),
         div().w(90).text_right().text_color(x.Errors ? t.blocked : t.dim).child(x.Errors ? `${x.Errors} (${Math.round((100 * x.Errors) / x.Calls)}%)` : "0"),
         div().w(90).text_right().text_color(t.muted).child((x.Median / 1e9).toFixed(1) + "s"),
       ])),
-      ...(on("tools.flow") ? [head3("Tool flow: which tool follows which"), bars(t, (st.flow || []).slice(0, 15).map((f) => [`${f.From} → ${f.To}`, f.N]), String)] : []),
-      on("tools.skills") ? head3("Skills and slash commands") : null,
+      ...(on("tools.flow") ? [this.askHead("tools.flow", "Tool flow: which tool follows which"), bars(t, (st.flow || []).slice(0, 15).map((f) => [`${f.From} → ${f.To}`, f.N]), String)] : []),
+      on("tools.skills") ? this.askHead("tools.skills", "Skills and slash commands") : null,
       ...(!on("tools.skills") ? [] : (st.skills || []).length ? [
         h_flex().gap(14).px(8).text_size(12).text_color(t.dim).children([div().flex_1().child("Skill"), div().w(70).text_right().child("Sessions"), div().w(90).text_right().child("Cost"), div().w(90).child("Last run")]),
         ...st.skills.slice(0, 50).map((k) => h_flex().id(`sk-${k.Name}`).gap(14).px(8).py(3).border_b(1).border_color(t.border).hover((x) => x.bg(t.hover)).cursor_pointer()
@@ -503,7 +509,7 @@ export default class Csviz extends View {
           .children([div().flex_1().truncate().child("/" + k.Name), div().w(70).text_right().child(String(k.Sessions)), div().w(90).text_right().child(usd(k.Cost)), div().w(90).text_color(t.dim).child(k.Last)])),
       ] : [empty(t, "No session ran a skill or slash command.")]),
       !on("tools.bash") ? null : h_flex().gap(28).items_start().children([
-        v_flex().flex_1().min_w(0).children([head3("Most-run shell commands"), bars(t, (st.bash || []).map((c) => [c.Key, c.N]), String)]),
+        v_flex().flex_1().min_w(0).children([this.askHead("tools.bash", "Most-run shell commands"), bars(t, (st.bash || []).map((c) => [c.Key, c.N]), String)]),
         v_flex().flex_1().min_w(0).children([head3("Most-touched files"), bars(t, (st.files || []).map((c) => [c.Key.split("/").slice(-2).join("/"), c.N]), String)]),
       ]),
     ].filter(Boolean));
@@ -590,11 +596,11 @@ export default class Csviz extends View {
       div().w(80).text_right().text_color(x.cost > x.prevCost ? t.blocked : t.dim).child(delta(x.cost, x.prevCost))]));
     return v_flex().id("insights").size_full().overflow_y_scrollbar().p(20).gap(4).children([
       h_flex().child(this.askBtn("insights")),
-      ...(on("insights.trends") && wk ? [head3("This week against last week"),
+      ...(on("insights.trends") && wk ? [this.askHead("insights.trends", "This week against last week"),
         div().text_color(t.dim).child(`The 7 days to ${wk.end} (the newest session) against the 7 before: ${wk.total.sessions} sessions (${wk.total.prevSessions}), ${usd(wk.total.cost)} (${usd(wk.total.prevCost)}, ${delta(wk.total.cost, wk.total.prevCost)}), cache hits ${Math.round(100 * wk.total.cacheHit)}% (${Math.round(100 * wk.total.prevCacheHit)}%). Columns: sessions (week before), cost, week before, change.`),
         ...(wk.tasks?.length ? [div().pt(4).font_semibold().child("By task type"), ...trend("wt", wk.tasks)] : []),
         ...(wk.projects?.length ? [div().pt(4).font_semibold().child("By project"), ...trend("wp", wk.projects)] : [])] : []),
-      ...(on("insights.tasks") ? [head3("Task types", SHELP.task),
+      ...(on("insights.tasks") ? [this.askHead("insights.tasks", "Task types", SHELP.task),
         div().text_color(t.dim).child(`${typed} of ${tk.total} sessions (${tk.total ? Math.round((100 * typed) / tk.total) : 0}%) have a task type, from ${tk.file || "the defaults"}. Click a type to list its sessions.`),
         ...tk.types.map((x) => row(`tk-${x.id}`, [div().flex_1().truncate().child(x.label), div().w(110).truncate().text_color(t.dim).child(x.broader || ""), div().w(70).text_right().child(String(x.sessions)),
           div().w(90).text_right().child(usd(x.cost)), div().w(70).text_color(t.dim).child(x.certified ? "certified" : "draft")])
@@ -602,13 +608,13 @@ export default class Csviz extends View {
         ...(tk.unclassifiedRows.length ? [div().pt(6).text_color(t.dim).child(`Unclassified: the newest ${tk.unclassifiedRows.length} of ${tk.unclassified}`),
           ...tk.unclassifiedRows.map((s) => row(`un-${s.id}`, [div().w(118).flex_none().text_color(t.dim).child(s.start), div().flex_1().truncate().child(s.title), div().w(140).truncate().text_color(t.muted).child(base(s.project))])
             .hover((h) => h.bg(t.hover)).cursor_pointer().on_click((_e, cx) => this.openSession(s.id, cx)))] : [])] : []),
-      ...(on("insights.repeats") ? [head3("Prompts worth a skill"), div().text_color(t.dim).child("Prompts that start the same way, typed 3 or more times in 2 or more sessions."),
+      ...(on("insights.repeats") ? [this.askHead("insights.repeats", "Prompts worth a skill"), div().text_color(t.dim).child("Prompts that start the same way, typed 3 or more times in 2 or more sessions."),
         ...((st.repeats || []).length ? st.repeats.map((r, i) => row(`rp-${i}`, [div().w(260).flex_none().truncate().child(r.Key + "…"), div().w(60).text_right().child(String(r.N)),
           div().flex_1().truncate().text_size(12).text_color(t.dim).child(r.Examples.join("  ·  "))])) : [empty(t, "Nothing repeats often enough yet.")])] : []),
-      ...(on("insights.allow") ? [head3("Permission allowlist"), div().text_color(t.dim).child("Read-only commands you run often that ~/.claude/settings.json does not allow. Copy them into permissions.allow."),
+      ...(on("insights.allow") ? [this.askHead("insights.allow", "Permission allowlist"), div().text_color(t.dim).child("Read-only commands you run often that ~/.claude/settings.json does not allow. Copy them into permissions.allow."),
         ...(allow.length ? [...st.allow.map((a, i) => row(`al-${i}`, [div().flex_1().child(a.Rule), div().w(70).text_right().child(String(a.N))])),
           btn("copy-allow", "Copy the list", true, (_e, cx) => cx.write_to_clipboard(JSON.stringify(allow, null, 2)))] : [empty(t, "Every read-only command you run often is allowed already.")])] : []),
-      ...(on("insights.failures") ? [head3("Failing tool calls"),
+      ...(on("insights.failures") ? [this.askHead("insights.failures", "Failing tool calls"),
         ...((st.failures || []).length ? st.failures.map((f, i) => row(`fl-${i}`, [div().w(70).text_right().text_color(t.blocked).child(String(f.N)), div().w(220).flex_none().truncate().child(`${f.Tool} ${f.Key}`),
           div().flex_1().truncate().text_size(12).text_color(t.dim).child(f.Error || "")])) : [empty(t, "No tool call failed.")])] : []),
     ]);
@@ -622,26 +628,9 @@ export default class Csviz extends View {
   graphScene() {
     const g = this.graph, q = this.find.value().trim().toLowerCase();
     const bkey = JSON.stringify([[...this.kinds], [...this.types], this.minLinks, this.hideRest ? q : ""]);
-    const matches = (shown) => q ? new Set(shown.filter((n) => `${n.label} ${n.project || ""} ${n.vault || ""}`.toLowerCase().includes(q)).map((n) => n.id)) : null;
+    const matches = (shown) => q ? new Set(shown.filter((n) => (n.find ||= `${n.label} ${n.project || ""} ${n.vault || ""}`.toLowerCase()).includes(q)).map((n) => n.id)) : null;
     const around = (ids, es) => new Set([...ids, ...es.filter((e) => ids.has(e.s) || ids.has(e.t)).flatMap((e) => [e.s, e.t])]);
     const xy = g.xy; // node positions in percent of the graph's square (indexGraph)
-    // paint_path costs one host call per command on every render, so edges that share a node are
-    // chained into one line: a line_to per edge instead of a move_to and a line_to (about 45% fewer)
-    const path = (es) => {
-      if (!es.length) return null;
-      const adj = {}, ptr = {}, used = new Uint8Array(es.length);
-      es.forEach((e, i) => { (adj[e.s] ||= []).push(i); (adj[e.t] ||= []).push(i); });
-      const next = (v) => { const l = adj[v]; let p = ptr[v] || 0; while (p < l.length && used[l[p]]) p++; ptr[v] = p; return p < l.length ? l[p] : -1; };
-      const b = PathBuilder.stroke(1);
-      // odd-degree nodes first: a chain has to end at one, so starting there leaves fewer chains
-      for (const v of Object.keys(adj).sort((x, y) => (adj[y].length % 2) - (adj[x].length % 2))) {
-        for (let i = next(v); i >= 0; i = next(v)) {
-          b.move_to(xy[v][0], xy[v][1]);
-          for (let at = v; i >= 0; i = next(at)) { used[i] = 1; at = es[i].s === at ? es[i].t : es[i].s; b.line_to(xy[at][0], xy[at][1]); }
-        }
-      }
-      return b.build();
-    };
     let base = this.scene?.g === g && this.scene.bkey === bkey ? this.scene : null;
     if (!base) {
       const typed = (id) => this.types.has(g.byId[id]?.type);
@@ -667,7 +656,7 @@ export default class Csviz extends View {
         const keep = around(matches(shown), shownEdges);
         shown = shown.filter((n) => keep.has(n.id)); shownEdges = shownEdges.filter((e) => keep.has(e.s) && keep.has(e.t));
       }
-      base = { g, bkey, shown, shownEdges, all: path(shownEdges) };
+      base = { g, bkey, shown, shownEdges, all: null }; // all: built by buildPaths, outside render
     }
     const lkey = JSON.stringify([q, this.selected]);
     if (base === this.scene && base.lkey === lkey) return base;
@@ -676,7 +665,17 @@ export default class Csviz extends View {
     const near = sel ? around(new Set([sel.id]), shownEdges) : hit ? around(hit, shownEdges) : new Set();
     const lit = sel || hit;
     const hot = lit ? shownEdges.filter((e) => sel ? e.s === sel.id || e.t === sel.id : hit.has(e.s) || hit.has(e.t)) : [];
-    return (this.scene = { ...base, lkey, q, hit, sel, near, lit, hot: path(hot) });
+    return (this.scene = { ...base, lkey, q, hit, sel, near, lit, hotEdges: hot, hot: null });
+  }
+
+  // buildPaths builds the scene's edge paths: one host call per line, so tens of ms at a few
+  // thousand edges. graphView runs it in a task after a render, never inside one.
+  // With cx (a task's) it yields between steps; without, as in the graph check's init, it does not.
+  async buildPaths(which, cx) {
+    const sc = this.scene, xy = this.graph?.xy, build = (es) => cx ? chainPathAsync(es, xy, cx) : chainPath(es, xy);
+    if (!sc || !xy) return;
+    if (which !== "hot" && !sc.all) sc.all = await build(sc.shownEdges);
+    if (which !== "all" && sc.lit && !sc.hot) sc.hot = await build(sc.hotEdges);
   }
 
   graphView(t, cx) {
@@ -696,9 +695,11 @@ export default class Csviz extends View {
     if (this.layerKey !== lkey || this.litKey !== hkey) {
       const base = this.layerKey !== lkey;
       this.layerKey = lkey; this.litKey = hkey;
-      cx.spawn(async () => { if (base) { this.gEdges.set_props({ owner: this }); this.gNodes.set_props({ owner: this }); } this.gLit.set_props({ owner: this }); });
+      // two tasks, so each path build has a budget of its own
+      if (base) cx.spawn(async (cx) => { this.gNodes.set_props({ owner: this }); await this.buildPaths("all", cx); this.gEdges.set_props({ owner: this }); });
+      cx.spawn(async (cx) => { this.gLit.set_props({ owner: this }); await this.buildPaths("hot", cx); this.gHot.set_props({ owner: this }); });
     }
-    const lines = [square(div()).child(this.gEdges), square(div()).child(this.gNodes), square(div()).child(this.gLit)];
+    const lines = [square(div()).child(this.gEdges), square(div()).child(this.gNodes), square(div()).child(this.gHot), square(div()).child(this.gLit)];
     // Node clicks are hit-tested here: a handler inside GraphNodes would notify only that view
     this.hitNode = (e) => {
       const lp = e.local_position; if (!lp) return null;
@@ -865,6 +866,41 @@ function presetFrom(v) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+// chainPath: paint_path costs one host call per command on every render, so edges that share a node are
+// chained into one line: a line_to per edge instead of a move_to and a line_to (about 45% fewer)
+// chainSteps does it in steps: it yields every 600 edges, so a task can await between them
+// (Herdr interrupts a task step, like a render, after 50 ms); its return value is the path.
+function chainPath(es, xy) {
+  const it = chainSteps(es, xy);
+  for (;;) { const r = it.next(); if (r.done) return r.value; }
+}
+
+async function chainPathAsync(es, xy, cx) {
+  const it = chainSteps(es, xy);
+  for (;;) { const r = it.next(); if (r.done) return r.value; await cx.sleep(0); }
+}
+
+function* chainSteps(es, xy) {
+  if (!es.length) return null;
+  const adj = {}, ptr = {}, used = new Uint8Array(es.length);
+  es.forEach((e, i) => { (adj[e.s] ||= []).push(i); (adj[e.t] ||= []).push(i); });
+  yield;
+  let n = 0;
+  const next = (v) => { const l = adj[v]; let p = ptr[v] || 0; while (p < l.length && used[l[p]]) p++; ptr[v] = p; return p < l.length ? l[p] : -1; };
+  const b = PathBuilder.stroke(1);
+  // odd-degree nodes first: a chain has to end at one, so starting there leaves fewer chains
+  for (const v of Object.keys(adj).sort((x, y) => (adj[y].length % 2) - (adj[x].length % 2))) {
+    for (let i = next(v); i >= 0; i = next(v)) {
+      b.move_to(xy[v][0], xy[v][1]);
+      for (let at = v; i >= 0; i = next(at)) {
+        used[i] = 1; at = es[i].s === at ? es[i].t : es[i].s; b.line_to(xy[at][0], xy[at][1]);
+        if (++n % 600 === 0) yield;
+      }
+    }
+  }
+  return b.build();
+}
+
 const nodeRadius = (n) => n.type === "session" ? 4 + Math.min(n.cost || 0, 50) / 5 : n.type === "project" ? 7 : 4;
 const dot = (g, P, n) => { const r = nodeRadius(n), [x, y] = g.xy[n.id]; return div().absolute().left(x).top(y).ml(-r).mt(-r).w(2 * r).h(2 * r).rounded(n.type === "note" ? 2 : r).bg(P[n.type]); };
 
@@ -890,17 +926,27 @@ class GraphNodes extends View {
   }
 }
 
-// GraphLit: with Find or a selection, a veil over the graph, then their edges in the accent and
-// their nodes and neighbours at full strength. Rebuilt when Find, the selection or the graph change.
+// GraphHot and GraphLit: with Find or a selection, a veil over the graph and their edges in the
+// accent (GraphHot), then their nodes and neighbours at full strength (GraphLit). Two views, so
+// each rebuild (on Find, the selection or the graph changing) has a render budget of its own.
+class GraphHot extends View {
+  init(props) { this.o = props?.owner; if (this.o) (this.o.layers ||= {})[this.constructor.name] = this; }
+  update(props) { this.o = props?.owner || this.o; }
+  render() {
+    const sc = this.o?.scene, g = this.o?.graph, t = look();
+    if (!sc?.lit || !g) return div();
+    return div().size_full().relative().children([div().absolute().size_full().bg(t.canvas).opacity(0.85),
+      sc.hot && window.paint_path(sc.hot, t.accent).absolute().size_full()].filter(Boolean));
+  }
+}
+
 class GraphLit extends View {
   init(props) { this.o = props?.owner; if (this.o) (this.o.layers ||= {})[this.constructor.name] = this; }
   update(props) { this.o = props?.owner || this.o; }
   render() {
-    const sc = this.o?.scene, g = this.o?.graph, t = look(), P = pal();
+    const sc = this.o?.scene, g = this.o?.graph, P = pal();
     if (!sc?.lit || !g) return div();
-    return div().size_full().relative().children([div().absolute().size_full().bg(t.canvas).opacity(0.85),
-      sc.hot && window.paint_path(sc.hot, t.accent).absolute().size_full(),
-      ...sc.shown.filter((n) => sc.near.has(n.id)).map((n) => dot(g, P, n))].filter(Boolean));
+    return div().size_full().relative().children(sc.shown.filter((n) => sc.near.has(n.id)).map((n) => dot(g, P, n)));
   }
 }
 

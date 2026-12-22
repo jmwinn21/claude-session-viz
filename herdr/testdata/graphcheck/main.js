@@ -11,6 +11,7 @@ const STEPS = {
   pan: (v) => { v.view = { ...v.view, ox: v.view.ox + 5 }; }, // every mouse move of a drag
   zoom: (v) => { v.view = { ...v.view, s: v.view.s * 1.1 }; }, // every wheel tick
   find: (v) => v.find.set_value("12"), // every keystroke in Find
+  filter: (v) => v.kinds.delete("related"), // turning an edge type off (the paths are built after it)
   edges: () => {}, // reports how many shown edges the edge path misses or draws twice
   // GraphEdges, GraphNodes, GraphLit: report the rebuild of that retained layer
 };
@@ -38,8 +39,9 @@ export default class GraphCheck extends Csviz {
     Object.assign(this, { sessions: [], stats: { sync: { Parsed: 0 } }, tab: "Graph", graph: fakeGraph() });
     this.find.set_value("1"); // Find highlights about a third of the graph: the slowest common state
     // check renders once, and Herdr takes element callbacks only while a render runs, so the
-    // first frame's work (filtering, edge paths) is built here without rendering
+    // first frame's work (filtering, then the edge paths a task builds after it) is done here
     this.graphScene();
+    this.buildPaths();
     STEPS[STEP]?.(this);
   }
   render(cx) {

@@ -179,6 +179,7 @@ details.sub .tl { margin-left: 66px; }
 .btn { background: var(--sheet); color: var(--ink); border: 1px solid var(--rule); border-radius: 6px; padding: 5px 12px; font: inherit; font-size: 14px; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .btn:hover { border-color: var(--accent); } }
 .btn.link { border: 0; background: none; color: var(--accent); padding: 4px 8px; }
+h2 .btn.link, h3 .btn.link { font-size: 12px; font-weight: 400; vertical-align: middle; }
 #smsg:empty { display: none; }
 
 /* phone: fixed top bar (brand, Dates, Import), fixed bottom tab strip, sessions as cards */

@@ -18,10 +18,20 @@ func TestGraphPanFitsRenderBudget(t *testing.T)  { checkGraphFrame(t, "pan") }
 func TestGraphZoomFitsRenderBudget(t *testing.T) { checkGraphFrame(t, "zoom") }
 func TestGraphFindFitsRenderBudget(t *testing.T) { checkGraphFrame(t, "find") }
 
+// Turning an edge type, node type or Min links on or off refilters the graph in the frame (the
+// paths follow in a task). A click, not a stream of frames, so it gets the layers' limit.
+func TestGraphFilterFitsRenderBudget(t *testing.T) {
+	ms := graphCheck(t, "filter")
+	t.Logf("filter frame %d ms", ms)
+	if ms > 35 {
+		t.Errorf("filter frame took %d ms; want at most 35 of Herdr's 50 ms render budget", ms)
+	}
+}
+
 // The retained edge, node and Find layers rebuild when a filter, Find or the selection changes;
 // each rebuild is its own render, so it must stay well inside the 50 ms budget too.
 func TestGraphLayersFitRenderBudget(t *testing.T) {
-	for _, layer := range []string{"GraphEdges", "GraphNodes", "GraphLit"} {
+	for _, layer := range []string{"GraphEdges", "GraphNodes", "GraphHot", "GraphLit"} {
 		ms := graphCheck(t, layer)
 		t.Logf("%s rebuild %d ms", layer, ms)
 		if ms > 35 {

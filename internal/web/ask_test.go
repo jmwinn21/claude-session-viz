@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,6 +43,18 @@ func TestAsk(t *testing.T) {
 	}
 	if _, _, err := Ask(m, "session", m.Snap().Rows[0].S.ID); err != nil {
 		t.Fatal(err)
+	}
+	// every section's fields exist in /api/stats and have help for the prompt
+	rec := httptest.NewRecorder()
+	Handler(m).ServeHTTP(rec, httptest.NewRequest("GET", "/api/stats", nil))
+	var all map[string]json.RawMessage
+	json.Unmarshal(rec.Body.Bytes(), &all)
+	for _, a := range AskAreas {
+		for _, k := range a.Keys {
+			if _, ok := all[k]; !ok || askHelp[k] == "" {
+				t.Errorf("%s: field %s missing from /api/stats or askHelp", a.ID, k)
+			}
+		}
 	}
 	if _, _, err := Ask(m, "nope", ""); err == nil {
 		t.Fatal("unknown area accepted")

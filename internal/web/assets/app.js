@@ -37,12 +37,15 @@ function show(tab) {
 document.querySelectorAll('nav [data-tab]').forEach(b => (b.onclick = () => show(b.dataset.tab)));
 
 // askBtn: copies `csviz ask AREA`, which starts Claude Code on that view's data to suggest improvements
-const askBtn = (area, id) => `<p class="ask"><button class="btn" data-ask="${esc(['csviz ask', area, id].filter(Boolean).join(' '))}" title="Copies a command that starts Claude Code on this view's data (written to a file it reads) and asks it for 3 to 5 concrete improvements: a CLAUDE.md line, a skill, a permission rule, a model choice. Paste it in a terminal.">Ask Claude for improvements</button></p>`;
+const askCmd = (area, id) => esc(['csviz ask', area, id].filter(Boolean).join(' '));
+const askBtn = (area, id) => `<p class="ask"><button class="btn" data-ask="${askCmd(area, id)}" data-label="Ask Claude for improvements" title="Copies a command that starts Claude Code on this view's data (written to a file it reads) and asks it for 3 to 5 concrete improvements: a CLAUDE.md line, a skill, a permission rule, a model choice. Paste it in a terminal.">Ask Claude for improvements</button></p>`;
+// askMini: the same for one section, beside its heading; Claude gets only that section's data
+const askMini = area => ` <button class="btn link" data-ask="${askCmd(area)}" data-label="Ask Claude" title="Copies a command that starts Claude Code on this section's data alone and asks how to improve it. Paste it in a terminal.">Ask Claude</button>`;
 
 document.addEventListener('click', e => {
   const ask = e.target.closest('button[data-ask]');
   if (ask) {
-    const done = t => { ask.textContent = t; setTimeout(() => (ask.textContent = 'Ask Claude for improvements'), 2500); };
+    const done = t => { ask.textContent = t; setTimeout(() => (ask.textContent = ask.dataset.label), 2500); };
     return void (navigator.clipboard?.writeText(ask.dataset.ask).then(() => done('Copied: paste it in a terminal'), () => done(ask.dataset.ask)) ?? done(ask.dataset.ask));
   }
   const a = e.target.closest('[data-file]'), na = e.target.closest('a[data-note]'), sa = e.target.closest('a[data-sid]'), tr = e.target.closest('tr[data-id]');
@@ -383,14 +386,14 @@ function drawCost(st) {
   const u = byDay.reduce((a, d) => { for (const k in d.Usage) a[k] = (a[k] || 0) + d.Usage[k]; return a; }, {});
   const hit = (u.CacheRead || 0) / ((u.Input || 0) + (u.CacheRead || 0) + (u.CacheWrite5m || 0) + (u.CacheWrite1h || 0) || 1);
   $('#cost').innerHTML = askBtn('cost') + `<div class="tiles"><div><small>Total cost</small><b>${usd(total)}</b></div><div><small>Output tokens</small><b>${tok(u.Output || 0)}</b></div><div><small>Input served from cache</small><b>${(hit * 100).toFixed(0)}%</b></div></div>
-    ${on('cost.day') ? `<h3>Cost per day, last 30 days with sessions</h3>${bars(byDay.slice(-30), d => d.Key, d => d.Cost, usd)}` : ''}
-    ${on('cost.cache') ? `<h3>Input served from cache, per day</h3><p class="dim">A drop often follows a change to CLAUDE.md, plugins or hooks.</p>${bars(byDay.slice(-30), d => d.Key, d => cacheHit(d.Usage), pct)}` : ''}
-    ${on('cost.hours') ? `<h3>Cost by hour of the week</h3>${hoursMap(st.hours)}` : ''}
-    ${on('cost.project') ? `<h3>Cost per project</h3>${bars(byProject, d => base(d.Key), d => d.Cost, usd)}` : ''}
-    ${on('cost.model') ? `<h3>Cost per model</h3>${bars(st.byModel || [], d => `${shortModel(d.Key)} · ${d.Sessions} session${d.Sessions === 1 ? '' : 's'}`, d => d.Cost, usd)}` : ''}
-    ${on('cost.prompts') ? `<h3>Most expensive prompts</h3><p class="dim">Each prompt's cost covers every turn until your next prompt, subagents included.</p><table><thead><tr><th class="num">Cost</th><th>Prompt</th><th>Session</th><th>When</th></tr></thead><tbody>${(st.topPrompts || []).map(p =>
+    ${on('cost.day') ? `<h3>Cost per day, last 30 days with sessions${askMini('cost.day')}</h3>${bars(byDay.slice(-30), d => d.Key, d => d.Cost, usd)}` : ''}
+    ${on('cost.cache') ? `<h3>Input served from cache, per day${askMini('cost.cache')}</h3><p class="dim">A drop often follows a change to CLAUDE.md, plugins or hooks.</p>${bars(byDay.slice(-30), d => d.Key, d => cacheHit(d.Usage), pct)}` : ''}
+    ${on('cost.hours') ? `<h3>Cost by hour of the week${askMini('cost.hours')}</h3>${hoursMap(st.hours)}` : ''}
+    ${on('cost.project') ? `<h3>Cost per project${askMini('cost.project')}</h3>${bars(byProject, d => base(d.Key), d => d.Cost, usd)}` : ''}
+    ${on('cost.model') ? `<h3>Cost per model${askMini('cost.model')}</h3>${bars(st.byModel || [], d => `${shortModel(d.Key)} · ${d.Sessions} session${d.Sessions === 1 ? '' : 's'}`, d => d.Cost, usd)}` : ''}
+    ${on('cost.prompts') ? `<h3>Most expensive prompts${askMini('cost.prompts')}</h3><p class="dim">Each prompt's cost covers every turn until your next prompt, subagents included.</p><table><thead><tr><th class="num">Cost</th><th>Prompt</th><th>Session</th><th>When</th></tr></thead><tbody>${(st.topPrompts || []).map(p =>
       `<tr data-id="${esc(p.Session)}"><td class="num">${usd(p.Cost)}</td><td>${esc(p.Text.slice(0, 160))}</td><td>${esc(p.Title)}</td><td>${esc(p.Time)}</td></tr>`).join('')}</tbody></table>` : ''}
-    ${on('cost.top') ? `<h3>Most expensive sessions</h3><table><thead><tr><th class="num">Cost</th><th>Title</th><th>Project</th><th>Start</th></tr></thead><tbody>${(st.top || []).map(s => `<tr data-id="${esc(s.id)}"><td class="num">${usd(s.cost)}</td><td>${esc(s.title)}</td><td>${esc(base(s.project))}</td><td>${esc(s.start)}</td></tr>`).join('')}</tbody></table>` : ''}
+    ${on('cost.top') ? `<h3>Most expensive sessions${askMini('cost.top')}</h3><table><thead><tr><th class="num">Cost</th><th>Title</th><th>Project</th><th>Start</th></tr></thead><tbody>${(st.top || []).map(s => `<tr data-id="${esc(s.id)}"><td class="num">${usd(s.cost)}</td><td>${esc(s.title)}</td><td>${esc(base(s.project))}</td><td>${esc(s.start)}</td></tr>`).join('')}</tbody></table>` : ''}
     ${st.unpriced?.length ? `<p class="dim">No price for: ${esc(st.unpriced.join(', '))}. Counted as $0; add them under [pricing] in config.toml.</p>` : ''}`;
 }
 
@@ -412,12 +415,12 @@ function flowMatrix(flow) {
 }
 
 function drawTools(st) {
-  $('#tools').innerHTML = askBtn('tools') + `<h3>Tool calls</h3><table><thead><tr><th>Tool</th><th class="num">Calls</th><th class="num">Failed</th><th class="num">Median time</th></tr></thead><tbody>${(st.tools || []).map(t =>
+  $('#tools').innerHTML = askBtn('tools') + `<h3>Tool calls${askMini('tools.calls')}</h3><table><thead><tr><th>Tool</th><th class="num">Calls</th><th class="num">Failed</th><th class="num">Median time</th></tr></thead><tbody>${(st.tools || []).map(t =>
     `<tr><td>${esc(t.Name)}</td><td class="num">${t.Calls}</td><td class="num">${t.Errors ? `<span class="err">${t.Errors} (${((100 * t.Errors) / t.Calls).toFixed(0)}%)</span>` : 0}</td><td class="num">${(t.Median / 1e9).toFixed(1)}s</td></tr>`).join('')}</tbody></table>
-    ${on('tools.flow') ? `<h3>Tool flow</h3><p class="dim">How often one tool follows another. The diagonal is the same tool again, often a retry.</p>${flowMatrix(st.flow || [])}` : ''}
-    ${on('tools.skills') ? `<h3>Skills and slash commands</h3>${(st.skills || []).length ? `<table><thead><tr><th>Skill</th><th class="num">Sessions</th><th class="num">Cost of those sessions</th><th>Last run</th></tr></thead><tbody>${st.skills.map(k =>
+    ${on('tools.flow') ? `<h3>Tool flow${askMini('tools.flow')}</h3><p class="dim">How often one tool follows another. The diagonal is the same tool again, often a retry.</p>${flowMatrix(st.flow || [])}` : ''}
+    ${on('tools.skills') ? `<h3>Skills and slash commands${askMini('tools.skills')}</h3>${(st.skills || []).length ? `<table><thead><tr><th>Skill</th><th class="num">Sessions</th><th class="num">Cost of those sessions</th><th>Last run</th></tr></thead><tbody>${st.skills.map(k =>
       `<tr data-skill="${esc(k.Name)}"><td>/${esc(k.Name)}</td><td class="num">${k.Sessions}</td><td class="num">${usd(k.Cost)}</td><td>${esc(k.Last)}</td></tr>`).join('')}</tbody></table>` : '<p class="dim">No session ran a skill or slash command.</p>'}` : ''}
-    ${on('tools.bash') ? `<div class="cols2"><div><h3>Most-run shell commands</h3>${bars(st.bash || [], c => c.Key, c => c.N, String)}</div>
+    ${on('tools.bash') ? `<div class="cols2"><div><h3>Most-run shell commands${askMini('tools.bash')}</h3>${bars(st.bash || [], c => c.Key, c => c.N, String)}</div>
     <div><h3>Most-touched files</h3>${bars(st.files || [], c => c.Key.split('/').slice(-2).join('/'), c => c.N, String)}</div></div>` : ''}`;
 }
 
@@ -717,7 +720,7 @@ function weeksHTML(w) {
   const table = (title, xs) => xs.length ? `<h3>${title}</h3><table><thead><tr><th></th><th class="num">Sessions</th><th class="num">Cost</th><th class="num">Week before</th><th class="num">Change</th></tr></thead><tbody>${xs.map(x =>
     `<tr><td>${esc(x.key)}</td><td class="num">${x.sessions} <small class="dim">(${x.prevSessions})</small></td><td class="num">${usd(x.cost)}</td><td class="num">${usd(x.prevCost)}</td><td class="num">${delta(x.cost, x.prevCost)}</td></tr>`).join('')}</tbody></table>` : '';
   const t = w.total;
-  return `<h2>This week against last week</h2><p class="dim">The 7 days to ${esc(w.end)} (the newest session) against the 7 before: ${t.sessions} sessions (${t.prevSessions}), ${usd(t.cost)} (${usd(t.prevCost)}, ${delta(t.cost, t.prevCost)}), cache hits ${pct(t.cacheHit)} (${pct(t.prevCacheHit)}). Biggest cost changes first.</p>
+  return `<h2>This week against last week${askMini('insights.trends')}</h2><p class="dim">The 7 days to ${esc(w.end)} (the newest session) against the 7 before: ${t.sessions} sessions (${t.prevSessions}), ${usd(t.cost)} (${usd(t.prevCost)}, ${delta(t.cost, t.prevCost)}), cache hits ${pct(t.cacheHit)} (${pct(t.prevCacheHit)}). Biggest cost changes first.</p>
     ${table('By task type', w.tasks || [])}${table('By project', w.projects || [])}`;
 }
 
@@ -725,17 +728,17 @@ function weeksHTML(w) {
 function drawInsights(st) {
   const allow = (st.allow || []).map(a => a.Rule);
   const tk = st.tasks || { types: [], total: 0, unclassified: 0, unclassifiedRows: [] };
-  $('#insights').innerHTML = askBtn('insights') + ((on('insights.trends') ? weeksHTML(st.weeks) : '') + (on('insights.tasks') ? `<h2>Task types</h2><p class="dim">${tk.total - tk.unclassified} of ${tk.total} sessions (${pct(tk.total ? (tk.total - tk.unclassified) / tk.total : 0)}) have a task type. Types and their words come from ${tk.file ? `<code>${esc(tk.file)}</code>` : 'the defaults'}; edit it to add or certify types. Click a type to list its sessions.</p>
+  $('#insights').innerHTML = askBtn('insights') + ((on('insights.trends') ? weeksHTML(st.weeks) : '') + (on('insights.tasks') ? `<h2>Task types${askMini('insights.tasks')}</h2><p class="dim">${tk.total - tk.unclassified} of ${tk.total} sessions (${pct(tk.total ? (tk.total - tk.unclassified) / tk.total : 0)}) have a task type. Types and their words come from ${tk.file ? `<code>${esc(tk.file)}</code>` : 'the defaults'}; edit it to add or certify types. Click a type to list its sessions.</p>
     <table><thead><tr><th>Type</th><th>Broader</th><th class="num">Sessions</th><th class="num">Cost</th><th>Status</th></tr></thead><tbody>${tk.types.map(x =>
       `<tr data-task="${esc(x.id)}"><td>${esc(x.label)}</td><td>${esc(x.broader)}</td><td class="num">${x.sessions}</td><td class="num">${usd(x.cost)}</td><td>${x.certified ? 'certified' : '<span class="dim">draft</span>'}</td></tr>`).join('')}</tbody></table>
     <h3>Unclassified sessions</h3>${tk.unclassifiedRows.length ? `<p class="dim">The newest ${tk.unclassifiedRows.length} of ${tk.unclassified}. Words they share are candidates for a type's <code>alt</code> list.</p><table><thead><tr><th>Start</th><th>Project</th><th>Title</th><th class="num">Cost</th></tr></thead><tbody>${tk.unclassifiedRows.map(s =>
-      `<tr data-id="${esc(s.id)}"><td>${esc(s.start)}</td><td>${esc(base(s.project))}</td><td>${esc(s.title)}${skillTags(s.skills)}</td><td class="num">${usd(s.cost)}</td></tr>`).join('')}</tbody></table>` : '<p class="dim">Every session has a task type.</p>'}` : '') + (on('insights.repeats') ? `<h2>Prompts worth a skill</h2><p class="dim">Prompts that start the same way, typed 3 or more times in 2 or more sessions. A skill or slash command could save typing them.</p>
+      `<tr data-id="${esc(s.id)}"><td>${esc(s.start)}</td><td>${esc(base(s.project))}</td><td>${esc(s.title)}${skillTags(s.skills)}</td><td class="num">${usd(s.cost)}</td></tr>`).join('')}</tbody></table>` : '<p class="dim">Every session has a task type.</p>'}` : '') + (on('insights.repeats') ? `<h2>Prompts worth a skill${askMini('insights.repeats')}</h2><p class="dim">Prompts that start the same way, typed 3 or more times in 2 or more sessions. A skill or slash command could save typing them.</p>
     ${(st.repeats || []).length ? `<table><thead><tr><th>Starts with</th><th class="num">Times</th><th class="num">Sessions</th><th>Examples</th></tr></thead><tbody>${st.repeats.map(r =>
       `<tr><td>${esc(r.Key)}…</td><td class="num">${r.N}</td><td class="num">${r.Sessions}</td><td>${r.Examples.map(x => `<small class="snip">${esc(x)}</small>`).join('')}</td></tr>`).join('')}</tbody></table>` : '<p class="dim">Nothing repeats often enough yet.</p>'}` : '') +
-    (on('insights.allow') ? `<h2>Permission allowlist</h2><p class="dim">Read-only shell commands you run often that ~/.claude/settings.json does not allow yet. Paste into "permissions" → "allow" to stop being asked.</p>
+    (on('insights.allow') ? `<h2>Permission allowlist${askMini('insights.allow')}</h2><p class="dim">Read-only shell commands you run often that ~/.claude/settings.json does not allow yet. Paste into "permissions" → "allow" to stop being asked.</p>
     ${allow.length ? `<table><thead><tr><th>Rule</th><th class="num">Runs</th></tr></thead><tbody>${st.allow.map(a => `<tr><td><code>${esc(a.Rule)}</code></td><td class="num">${a.N}</td></tr>`).join('')}</tbody></table>
     <pre id="allowjson">${esc(JSON.stringify(allow, null, 2))}</pre><p><button class="btn" id="allowcopy">Copy the list</button></p>` : '<p class="dim">Every read-only command you run often is allowed already.</p>'}` : '') +
-    (on('insights.failures') ? `<h2>Failing tool calls</h2><p class="dim">Failed calls grouped by tool and command, with the latest error.</p>
+    (on('insights.failures') ? `<h2>Failing tool calls${askMini('insights.failures')}</h2><p class="dim">Failed calls grouped by tool and command, with the latest error.</p>
     ${(st.failures || []).length ? `<table><thead><tr><th>Tool</th><th>Command</th><th class="num">Failed</th><th class="num">Sessions</th><th>Latest</th><th>Error</th></tr></thead><tbody>${st.failures.map(f =>
       `<tr><td>${esc(f.Tool)}</td><td><code>${esc(f.Key)}</code></td><td class="num">${f.N}</td><td class="num">${f.Sessions}</td><td>${esc(f.Last)}</td><td><small>${esc(f.Error)}</small></td></tr>`).join('')}</tbody></table>` : '<p class="dim">No tool call failed.</p>'}` : '') ||
     '<p class="dim">Every Insights section is hidden. Turn them on in Settings.</p>');

@@ -80,6 +80,7 @@ csviz open NOTE_ID          # open a note (id from /api/session or /api/graph) w
 csviz digest                # write a note of the last 7 days' sessions into <first vault>/csviz/
 csviz note SESSION_ID       # write one session as a note into <first vault>/csviz/sessions/
 csviz ask cost              # start Claude Code on the Cost data, asking for improvements (also tools, insights, session ID)
+csviz ask cost.prompts      # the same for one section: its id from Settings → Show (cost.day, tools.flow, insights.allow…)
 ```
 
 The desktop window and `serve` open at once and fill in when the import finishes. Every front end
@@ -259,7 +260,16 @@ CLAUDE.md line, a skill, a permission rule, a hook, a model choice), each with t
 it, and to ask before editing anything. The Herdr mod opens it in a new tab and the TUI runs it in
 place; the desktop and browser views copy the command (`csviz ask cost`, `csviz ask session ID`)
 to paste in a terminal. A session's ask runs in that session's folder, the others in your home
-folder. It covers the whole archive, not the date range, and needs `claude` on your PATH. The data
+folder.
+
+Each section of Cost, Tools and Insights has its own **Ask Claude** beside its heading (desktop,
+browser, Herdr): Claude gets only that section's data and a goal for it, such as cheaper prompts
+for Most expensive prompts, a cause for a drop in cache hits, drafted skills for Prompts worth a
+skill or a ready allowlist for Permission allowlist. On the command line it is
+`csviz ask SECTION`: `cost.day`, `cost.cache`, `cost.hours`, `cost.project`, `cost.model`,
+`cost.prompts`, `cost.top`, `tools.calls`, `tools.flow`, `tools.skills`, `tools.bash`,
+`insights.trends`, `insights.tasks`, `insights.repeats`, `insights.allow`, `insights.failures`.
+The TUI asks about a whole view only. Every ask covers the whole archive, not the date range, and needs `claude` on your PATH. The data
 goes to Claude like any prompt you type.
 
 ### Diagnostic logs
@@ -504,10 +514,10 @@ how vaults are indexed.
   of a second up to a few seconds on large vaults.
 - Herdr stops a mod view that takes over 50 ms to draw ("This view could not be re-rendered"). The
   Herdr mod's graph draws its edges, its nodes and Find's highlight as separate views that Herdr
-  keeps between frames, so at 800 nodes and 3,600 edges panning and zooming take under a fifth of
-  that and typing in Find about a third. Turning an edge type, node type or Min links on or off
-  rebuilds the edge and node views at about two fifths each. Much larger graphs can hit the limit:
-  narrow the date range.
+  keeps between frames, and builds edge lines in the background, so at 800 nodes and 3,600 edges
+  panning, zooming and typing in Find take about a fifth of that, and turning an edge type, node
+  type or Min links on or off under half. The lines appear a moment after a filter change. Much
+  larger graphs can hit the limit: narrow the date range.
 - Each new csviz process downloads a peer's sessions whole once (several MB for a few hundred
   sessions); only later imports in the same process are incremental. The Herdr mod starts a new
   process per load, so it pays the full download every time.
