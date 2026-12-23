@@ -61,9 +61,11 @@ type ui struct {
 	notes    []link.Match
 	vp       viewport.Model
 	status   string
-	applied  [2]string       // from and to as last applied, so esc can undo an edit
-	preset   int             // the next quick range D applies, an index into presets
-	picking  bool            // t on a session: the next letter picks its task type
+	applied  [2]string // from and to as last applied, so esc can undo an edit
+	preset   int       // the next quick range D applies, an index into presets
+	picking  bool      // t on a session: the next letter picks its task type
+	lines    []string  // the viewport's content, and which lines are table headers (sticky)
+	heads    []int
 	proj     textinput.Model // P on a session: its project, saved on enter ("" = the recorded folder)
 }
 
@@ -207,17 +209,56 @@ func modelCol(s *model.Snap, r *stats.Row) string {
 
 func (u *ui) setContent() {
 	s := u.snap()
+	var c string
 	switch u.tab {
 	case 1:
-		u.vp.SetContent(u.renderSession(u.m.Snap())) // a session opened is shown whatever the dates
+		c = u.renderSession(u.m.Snap()) // a session opened is shown whatever the dates
 	case 2:
-		u.vp.SetContent(renderCost(s))
+		c = renderCost(s)
 	case 3:
-		u.vp.SetContent(renderTools(s))
+		c = renderTools(s)
 	case liveTab:
-		u.vp.SetContent(u.renderLive())
+		c = u.renderLive()
 	}
+	u.setLines(c)
 	u.vp.GotoTop()
+}
+
+// setLines puts c in the viewport, noting the table header lines head marked.
+func (u *ui) setLines(c string) {
+	u.lines, u.heads = strings.Split(c, "\n"), nil
+	for i, l := range u.lines {
+		if rest, ok := strings.CutPrefix(l, headMark); ok {
+			u.lines[i], u.heads = rest, append(u.heads, i)
+		}
+	}
+	u.vp.SetContent(strings.Join(u.lines, "\n"))
+}
+
+// headMark starts a table's header line in viewport content (head); setContent takes it out.
+const headMark = "\x1f"
+
+func head(s string) string { return headMark + boldT.Render(s) }
+
+// sticky is the viewport with the header of the table its top line is in pinned over that line,
+// once the header has scrolled off. A blank line ends a table.
+func (u *ui) sticky() string {
+	v, top, h := u.vp.View(), u.vp.YOffset, -1
+	for _, i := range u.heads {
+		if i < top {
+			h = i
+		}
+	}
+	if h < 0 {
+		return v
+	}
+	for _, l := range u.lines[h+1 : min(top+1, len(u.lines))] {
+		if strings.TrimSpace(l) == "" {
+			return v
+		}
+	}
+	_, rest, _ := strings.Cut(v, "\n")
+	return u.lines[h] + "\n" + rest
 }
 
 func (u *ui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -448,7 +489,7 @@ func (u *ui) View() string {
 		}
 		tabs = append(tabs, dimT.Render("   F from ")+u.from.View()+dimT.Render("  T to ")+u.to.View()+dimT.Render(keys))
 	}
-	body := u.vp.View()
+	body := u.sticky()
 	if u.tab == 0 {
 		body = u.filter.View() + "\n" + u.table.View()
 		if snap.Shows("sessions.heatmap") {
@@ -687,7 +728,7 @@ func renderCost(s *model.Snap) string {
 
 func renderTools(s *model.Snap) string {
 	var b strings.Builder
-	b.WriteString(boldT.Render(fmt.Sprintf("  %-32s %7s %10s %8s", "Tool", "Calls", "Failed", "Median")) + "\n")
+	b.WriteString(head(fmt.Sprintf("  %-32s %7s %10s %8s", "Tool", "Calls", "Failed", "Median")) + "\n")
 	for _, t := range s.Tools {
 		errs := fmt.Sprintf("%10d", t.Errors)
 		if t.Errors > 0 {
@@ -702,7 +743,7 @@ func renderTools(s *model.Snap) string {
 		}
 	}
 	if s.Shows("tools.skills") && len(s.Skills) > 0 {
-		b.WriteString("\n" + boldT.Render(fmt.Sprintf("  %-32s %8s %10s  %s", "Skill", "Sessions", "Cost", "Last run")) + "\n")
+		b.WriteString("\n" + head(fmt.Sprintf("  %-32s %8s %10s  %s", "Skill", "Sessions", "Cost", "Last run")) + "\n")
 		for _, k := range s.Skills {
 			fmt.Fprintf(&b, "  %-32s %8d %10s  %s\n", parse.Truncate("/"+k.Name, 32), k.Sessions, fmt.Sprintf("$%.2f", k.Cost), k.Last)
 		}

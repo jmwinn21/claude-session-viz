@@ -384,12 +384,13 @@ export default class Csviz extends View {
     const linked = this.sessions.filter((s) => s.notes).length;
     const total = this.sessions.reduce((a, s) => a + s.cost, 0);
     const first = this.sessions.map((s) => s.start).sort()[0];
-    return v_flex().id("sessions").size_full().overflow_y_scrollbar().p(20).gap(14).children([
+    return v_flex().id("sessions").size_full().min_h(0).p(20).gap(14).children([
       div().text_size(22).child(`${this.sessions.length} sessions since ${first?.slice(0, 10)}. ${usd(total)} spent, ${linked} linked to your notes.`),
       on("sessions.heatmap") ? heatmap(t, this.stats.byDay || [], (day, cx) => { this.filter.set_value(day); cx.notify(); }) : null,
       field(t, this.filter),
       // ponytail: first 100 rows only, more runs past Herdr's 50 ms render budget; the filter reaches the rest
-      v_flex().children(rows.slice(0, 100).map((s) =>
+      grid("srows", ghead(t, [["Start", 118], ["Project", 140], ["Title", 0], on("sessions.task") ? ["Task", 100] : null, on("sessions.model") ? ["Model", 110] : null,
+        ["Time", 48, 1], ["Cost", 64, 1], ["Tools", 70, 1], ["Notes", 56, 1]]), rows.slice(0, 100).map((s) =>
         h_flex().id(`s-${s.id}`).gap(14).px(8).py(5).rounded(4).hover((x) => x.bg(t.hover)).cursor_pointer()
           .on_click((_e, cx) => this.openSession(s.id, cx))
           .children([
@@ -404,7 +405,7 @@ export default class Csviz extends View {
             div().w(64).flex_none().text_right().child(usd(s.cost)),
             div().w(70).flex_none().text_right().text_color(s.errors ? t.blocked : t.dim).child(s.errors ? `${s.errors} failed` : plural(s.tools, "tool")),
             div().w(56).flex_none().text_right().text_color(t.dim).child(s.notes ? plural(s.notes, "note") : ""),
-          ]))),
+          ])), 0),
       rows.length > 100 ? div().text_color(t.dim).child(`Showing 100 of ${rows.length}. Filter to find the rest.`) : null,
       rows.length ? null : empty(t, "No sessions match. Clear the filter to see all."),
     ].filter(Boolean));
@@ -500,13 +501,13 @@ export default class Csviz extends View {
       ...(on("cost.project") ? [this.askHead("cost.project", "Cost per project"), bars(t, byProject.map((d) => [base(d.Key), d.Cost]), usd)] : []),
       ...(on("cost.model") ? [this.askHead("cost.model", "Cost per model"), bars(t, (st.byModel || []).map((d) => [`${d.Key.replace(/^claude-/, "")} · ${plural(d.Sessions, "session")}`, d.Cost]), usd)] : []),
       ...(on("cost.prompts") ? [this.askHead("cost.prompts", "Most expensive prompts"), div().text_color(t.dim).child("Each prompt's cost covers every turn until your next prompt, subagents included."),
-        ...(st.topPrompts || []).slice(0, 15).map((p, i) => h_flex().id(`tp-${i}`).gap(14).px(8).py(4).rounded(4).hover((x) => x.bg(t.hover)).cursor_pointer()
+        grid("tprows", ghead(t, [["Cost", 64, 1], ["Prompt", 0], ["When", 118]]), (st.topPrompts || []).slice(0, 15).map((p, i) => h_flex().id(`tp-${i}`).gap(14).px(8).py(4).rounded(4).hover((x) => x.bg(t.hover)).cursor_pointer()
           .on_click((_e, cx) => this.openSession(p.Session, cx))
-          .children([div().w(64).text_right().child(usd(p.Cost)), div().flex_1().truncate().child(p.Text), div().w(118).text_color(t.dim).child(p.Time)]))] : []),
+          .children([div().w(64).text_right().child(usd(p.Cost)), div().flex_1().truncate().child(p.Text), div().w(118).text_color(t.dim).child(p.Time)])))] : []),
       on("cost.top") ? this.askHead("cost.top", "Most expensive sessions") : null,
-      ...(on("cost.top") ? st.top || [] : []).map((s) => h_flex().id(`top-${s.id}`).gap(14).px(8).py(4).rounded(4).hover((x) => x.bg(t.hover)).cursor_pointer()
+      on("cost.top") ? grid("toprows", ghead(t, [["Cost", 64, 1], ["Title", 0], ["Project", 140], ["Start", 118]]), (st.top || []).map((s) => h_flex().id(`top-${s.id}`).gap(14).px(8).py(4).rounded(4).hover((x) => x.bg(t.hover)).cursor_pointer()
         .on_click((_e, cx) => this.openSession(s.id, cx))
-        .children([div().w(64).text_right().child(usd(s.cost)), div().flex_1().truncate().child(s.title), div().w(140).truncate().text_color(t.muted).child(base(s.project)), div().w(118).text_color(t.dim).child(s.start)])),
+        .children([div().w(64).text_right().child(usd(s.cost)), div().flex_1().truncate().child(s.title), div().w(140).truncate().text_color(t.muted).child(base(s.project)), div().w(118).text_color(t.dim).child(s.start)]))) : null,
       st.unpriced?.length ? div().text_color(t.dim).child(`No price for ${st.unpriced.join(", ")}. Counted as $0; add them under [pricing] in config.toml.`) : null,
     ].filter(Boolean));
   }
@@ -518,19 +519,17 @@ export default class Csviz extends View {
     return v_flex().id("tools").size_full().overflow_y_scrollbar().p(20).gap(4).children([
       h_flex().child(this.askBtn("tools")),
       this.askHead("tools.calls", "Tool calls"),
-      h_flex().gap(14).px(8).text_size(12).text_color(t.dim).children([div().flex_1().child("Tool"), div().w(70).text_right().child("Calls"), div().w(90).text_right().child("Failed"), div().w(90).text_right().child("Median time")]),
-      ...(st.tools || []).map((x) => h_flex().gap(14).px(8).py(3).border_b(1).border_color(t.border).children([
+      grid("toolrows", ghead(t, [["Tool", 0], ["Calls", 70, 1], ["Failed", 90, 1], ["Median time", 90, 1]]), (st.tools || []).map((x) => h_flex().gap(14).px(8).py(3).border_b(1).border_color(t.border).children([
         div().flex_1().child(x.Name), div().w(70).text_right().child(String(x.Calls)),
         div().w(90).text_right().text_color(x.Errors ? t.blocked : t.dim).child(x.Errors ? `${x.Errors} (${Math.round((100 * x.Errors) / x.Calls)}%)` : "0"),
         div().w(90).text_right().text_color(t.muted).child((x.Median / 1e9).toFixed(1) + "s"),
-      ])),
+      ]))),
       ...(on("tools.flow") ? [this.askHead("tools.flow", "Tool flow: which tool follows which"), bars(t, (st.flow || []).slice(0, 15).map((f) => [`${f.From} → ${f.To}`, f.N]), String)] : []),
       on("tools.skills") ? this.askHead("tools.skills", "Skills and slash commands") : null,
       ...(!on("tools.skills") ? [] : (st.skills || []).length ? [
-        h_flex().gap(14).px(8).text_size(12).text_color(t.dim).children([div().flex_1().child("Skill"), div().w(70).text_right().child("Sessions"), div().w(90).text_right().child("Cost"), div().w(90).child("Last run")]),
-        ...st.skills.slice(0, 50).map((k) => h_flex().id(`sk-${k.Name}`).gap(14).px(8).py(3).border_b(1).border_color(t.border).hover((x) => x.bg(t.hover)).cursor_pointer()
+        grid("skillrows", ghead(t, [["Skill", 0], ["Sessions", 70, 1], ["Cost", 90, 1], ["Last run", 90]]), st.skills.slice(0, 50).map((k) => h_flex().id(`sk-${k.Name}`).gap(14).px(8).py(3).border_b(1).border_color(t.border).hover((x) => x.bg(t.hover)).cursor_pointer()
           .on_click((_e, cx) => { this.filter.set_value(k.Name); this.tab = "Sessions"; cx.notify(); })
-          .children([div().flex_1().truncate().child("/" + k.Name), div().w(70).text_right().child(String(k.Sessions)), div().w(90).text_right().child(usd(k.Cost)), div().w(90).text_color(t.dim).child(k.Last)])),
+          .children([div().flex_1().truncate().child("/" + k.Name), div().w(70).text_right().child(String(k.Sessions)), div().w(90).text_right().child(usd(k.Cost)), div().w(90).text_color(t.dim).child(k.Last)]))),
       ] : [empty(t, "No session ran a skill or slash command.")]),
       !on("tools.bash") ? null : h_flex().gap(28).items_start().children([
         v_flex().flex_1().min_w(0).children([this.askHead("tools.bash", "Most-run shell commands"), bars(t, (st.bash || []).map((c) => [c.Key, c.N]), String)]),
@@ -615,32 +614,32 @@ export default class Csviz extends View {
     const tk = st.tasks || { types: [], total: 0, unclassified: 0, unclassifiedRows: [] }, typed = tk.total - tk.unclassified;
     const w = st.weeks, wk = w && w.total.sessions + w.total.prevSessions ? w : null;
     const delta = (a, b) => (a > b ? "+" : a < b ? "−" : "") + usd(Math.abs(a - b));
-    const trend = (pre, xs) => xs.map((x, i) => row(`${pre}-${i}`, [div().flex_1().truncate().child(x.key), div().w(80).text_right().child(`${x.sessions} (${x.prevSessions})`),
+    const trend = (pre, xs) => grid(pre, ghead(t, [["", 0], ["Sessions (before)", 80, 1], ["Cost", 80, 1], ["Week before", 80, 1], ["Change", 80, 1]]), xs.map((x, i) => row(`${pre}-${i}`, [div().flex_1().truncate().child(x.key), div().w(80).text_right().child(`${x.sessions} (${x.prevSessions})`),
       div().w(80).text_right().child(usd(x.cost)), div().w(80).text_right().text_color(t.dim).child(usd(x.prevCost)),
-      div().w(80).text_right().text_color(x.cost > x.prevCost ? t.blocked : t.dim).child(delta(x.cost, x.prevCost))]));
+      div().w(80).text_right().text_color(x.cost > x.prevCost ? t.blocked : t.dim).child(delta(x.cost, x.prevCost))])));
     return v_flex().id("insights").size_full().overflow_y_scrollbar().p(20).gap(4).children([
       h_flex().child(this.askBtn("insights")),
       ...(on("insights.trends") && wk ? [this.askHead("insights.trends", "This week against last week"),
         div().text_color(t.dim).child(`The 7 days to ${wk.end} (the newest session) against the 7 before: ${wk.total.sessions} sessions (${wk.total.prevSessions}), ${usd(wk.total.cost)} (${usd(wk.total.prevCost)}, ${delta(wk.total.cost, wk.total.prevCost)}), cache hits ${Math.round(100 * wk.total.cacheHit)}% (${Math.round(100 * wk.total.prevCacheHit)}%). Columns: sessions (week before), cost, week before, change.`),
-        ...(wk.tasks?.length ? [div().pt(4).font_semibold().child("By task type"), ...trend("wt", wk.tasks)] : []),
-        ...(wk.projects?.length ? [div().pt(4).font_semibold().child("By project"), ...trend("wp", wk.projects)] : [])] : []),
+        ...(wk.tasks?.length ? [div().pt(4).font_semibold().child("By task type"), trend("wt", wk.tasks)] : []),
+        ...(wk.projects?.length ? [div().pt(4).font_semibold().child("By project"), trend("wp", wk.projects)] : [])] : []),
       ...(on("insights.tasks") ? [this.askHead("insights.tasks", "Task types", SHELP.task),
         div().text_color(t.dim).child(`${typed} of ${tk.total} sessions (${tk.total ? Math.round((100 * typed) / tk.total) : 0}%) have a task type, from ${tk.file || "the defaults"}. Click a type to list its sessions.`),
-        ...tk.types.map((x) => row(`tk-${x.id}`, [div().flex_1().truncate().child(x.label), div().w(110).truncate().text_color(t.dim).child(x.broader || ""), div().w(70).text_right().child(String(x.sessions)),
+        grid("tkrows", ghead(t, [["Type", 0], ["Broader", 110], ["Sessions", 70, 1], ["Cost", 90, 1], ["Status", 70]]), tk.types.map((x) => row(`tk-${x.id}`, [div().flex_1().truncate().child(x.label), div().w(110).truncate().text_color(t.dim).child(x.broader || ""), div().w(70).text_right().child(String(x.sessions)),
           div().w(90).text_right().child(usd(x.cost)), div().w(70).text_color(t.dim).child(x.certified ? "certified" : "draft")])
-          .hover((h) => h.bg(t.hover)).cursor_pointer().on_click((_e, cx) => { this.filter.set_value("task:" + x.id); this.tab = "Sessions"; cx.notify(); })),
+          .hover((h) => h.bg(t.hover)).cursor_pointer().on_click((_e, cx) => { this.filter.set_value("task:" + x.id); this.tab = "Sessions"; cx.notify(); }))),
         ...(tk.unclassifiedRows.length ? [div().pt(6).text_color(t.dim).child(`Unclassified: the newest ${tk.unclassifiedRows.length} of ${tk.unclassified}`),
-          ...tk.unclassifiedRows.map((s) => row(`un-${s.id}`, [div().w(118).flex_none().text_color(t.dim).child(s.start), div().flex_1().truncate().child(s.title), div().w(140).truncate().text_color(t.muted).child(base(s.project))])
-            .hover((h) => h.bg(t.hover)).cursor_pointer().on_click((_e, cx) => this.openSession(s.id, cx)))] : [])] : []),
+          grid("unrows", ghead(t, [["Start", 118], ["Title", 0], ["Project", 140]]), tk.unclassifiedRows.map((s) => row(`un-${s.id}`, [div().w(118).flex_none().text_color(t.dim).child(s.start), div().flex_1().truncate().child(s.title), div().w(140).truncate().text_color(t.muted).child(base(s.project))])
+            .hover((h) => h.bg(t.hover)).cursor_pointer().on_click((_e, cx) => this.openSession(s.id, cx))))] : [])] : []),
       ...(on("insights.repeats") ? [this.askHead("insights.repeats", "Prompts worth a skill"), div().text_color(t.dim).child("Prompts that start the same way, typed 3 or more times in 2 or more sessions."),
-        ...((st.repeats || []).length ? st.repeats.map((r, i) => row(`rp-${i}`, [div().w(260).flex_none().truncate().child(r.Key + "…"), div().w(60).text_right().child(String(r.N)),
-          div().flex_1().truncate().text_size(12).text_color(t.dim).child(r.Examples.join("  ·  "))])) : [empty(t, "Nothing repeats often enough yet.")])] : []),
+        ...((st.repeats || []).length ? [grid("rprows", ghead(t, [["Starts with", 260], ["Times", 60, 1], ["Examples", 0]]), st.repeats.map((r, i) => row(`rp-${i}`, [div().w(260).flex_none().truncate().child(r.Key + "…"), div().w(60).text_right().child(String(r.N)),
+          div().flex_1().truncate().text_size(12).text_color(t.dim).child(r.Examples.join("  ·  "))])))] : [empty(t, "Nothing repeats often enough yet.")])] : []),
       ...(on("insights.allow") ? [this.askHead("insights.allow", "Permission allowlist"), div().text_color(t.dim).child("Read-only commands you run often that ~/.claude/settings.json does not allow. Copy them into permissions.allow."),
-        ...(allow.length ? [...st.allow.map((a, i) => row(`al-${i}`, [div().flex_1().child(a.Rule), div().w(70).text_right().child(String(a.N))])),
+        ...(allow.length ? [grid("alrows", ghead(t, [["Rule", 0], ["Runs", 70, 1]]), st.allow.map((a, i) => row(`al-${i}`, [div().flex_1().child(a.Rule), div().w(70).text_right().child(String(a.N))]))),
           btn("copy-allow", "Copy the list", true, (_e, cx) => cx.write_to_clipboard(JSON.stringify(allow, null, 2)))] : [empty(t, "Every read-only command you run often is allowed already.")])] : []),
       ...(on("insights.failures") ? [this.askHead("insights.failures", "Failing tool calls"),
-        ...((st.failures || []).length ? st.failures.map((f, i) => row(`fl-${i}`, [div().w(70).text_right().text_color(t.blocked).child(String(f.N)), div().w(220).flex_none().truncate().child(`${f.Tool} ${f.Key}`),
-          div().flex_1().truncate().text_size(12).text_color(t.dim).child(f.Error || "")])) : [empty(t, "No tool call failed.")])] : []),
+        ...((st.failures || []).length ? [grid("flrows", ghead(t, [["Failed", 70, 1], ["Command", 220], ["Error", 0]]), st.failures.map((f, i) => row(`fl-${i}`, [div().w(70).text_right().text_color(t.blocked).child(String(f.N)), div().w(220).flex_none().truncate().child(`${f.Tool} ${f.Key}`),
+          div().flex_1().truncate().text_size(12).text_color(t.dim).child(f.Error || "")])))] : [empty(t, "No tool call failed.")])] : []),
     ]);
   }
 
@@ -974,6 +973,20 @@ class GraphLit extends View {
   }
 }
 
+// grid: a table whose header row stays put while its rows scroll under it. Herdr has no sticky
+// positioning, so the rows get a scroll area of their own, at most maxH tall; 0 fills the rest
+// of the view, for the table that ends it.
+function grid(id, head, rows, maxH = 360) {
+  const body = v_flex().id(id).overflow_y_scrollbar().children(rows);
+  return v_flex().when(!maxH, (d) => d.flex_1().min_h(0)).children([head, maxH ? body.max_h(maxH) : body.flex_1().min_h(0)]);
+}
+
+// ghead: a grid's header row, cells [label, width (0: the column that takes the rest), right-aligned]
+function ghead(t, cells) {
+  return h_flex().gap(14).px(8).py(3).text_size(12).text_color(t.dim).border_b(1).border_color(t.border)
+    .children(cells.filter(Boolean).map(([l, w, r]) => (w ? div().w(w).flex_none() : div().flex_1().min_w(0)).when(!!r, (d) => d.text_right()).truncate().child(l)));
+}
+
 function btn(id, label, on, click) {
   const t = look();
   return div().id(id).px(9).py(3).rounded(5).cursor_pointer().whitespace_nowrap()
@@ -1074,8 +1087,8 @@ function compareTable(t, [a, b], open) {
   ];
   return v_flex().pt(6).children([
     h_flex().gap(14).px(8).py(4).children([div().w(140).flex_none(),
-      ...[a, b].map((d) => div().id(`co-${d.summary.id}`).flex_1().min_w(0).truncate().font_semibold().text_color(t.accent).cursor_pointer().on_click((_e, cx) => open(d.summary.id, cx)).child(d.summary.title))]),
-    ...rows.map(([l, f], i) => row(l, f, i)),
+      ...[a, b].map((d) => div().id(`co-${d.summary.id}`).flex_1().min_w(0).truncate().font_semibold().text_color(t.accent).cursor_pointer().on_click((_e, cx) => open(d.summary.id, cx)).child(d.summary.title))]).border_b(1).border_color(t.border),
+    v_flex().id("cmprows").max_h(360).overflow_y_scrollbar().children(rows.map(([l, f], i) => row(l, f, i))),
   ]);
 }
 

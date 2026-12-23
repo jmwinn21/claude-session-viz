@@ -1,6 +1,6 @@
 // csviz service worker: the app shell comes from the cache, so the installed app opens at once;
 // /api/ answers always come from the server. Bump CACHE when the shell assets change.
-const CACHE = 'csviz-v6';
+const CACHE = 'csviz-v7';
 const SHELL = ['/', '/index.html', '/style.css', '/app.js', '/font.woff2', '/manifest.webmanifest',
   '/sigma.min.js', '/graphology.umd.min.js', '/graphology-library.min.js',
   '/icon-192.png', '/icon-512.png'];

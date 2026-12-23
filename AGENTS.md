@@ -72,6 +72,10 @@ Vault indexing and topic matching, with timings and known weaknesses: [docs/inde
   `model.SetProjects` copies the session with `Project` set and the recorded folder in `Cwd`, in
   `Refresh` and in `Live`. Anything that runs in the session's folder (resume, ask) uses
   `Session.Dir()`, not `Project`.
+- **Every table has a sticky header.** Browser: `thead th` is `position: sticky`, and `table` must
+  stay `overflow: clip` (not `hidden`, which makes the table the scroll box). Herdr mod: build a
+  table with `grid(id, ghead(t, cells), rows)` (the header sits above the rows' own scroll area).
+  TUI: start a viewport table's header line with `head(...)`; `sticky()` pins it.
 - **Session view hover help** lives in `SHELP`, once in `internal/web/assets/app.js` and once in
   `herdr/csviz/main.js`. Change a calculation, update both texts. A new figure in that view gets one.
 - **Tool names are canonicalized at parse time** to Claude Code's spelling (`read`→`Read`,
