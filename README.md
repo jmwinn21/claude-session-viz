@@ -104,6 +104,10 @@ phone layout: tabs in a bottom bar, dates under **Dates** at the top, sessions a
   to any moment. **Resume:** copy the session's resume command (`claude --resume`,
   `opencode --session` or `pi --session`, desktop and browser),
   press `R` (TUI, returns to csviz when the harness exits) or "Resume in a new tab" (Herdr).
+  **Project:** a session filed under the wrong project can be corrected in its Project box
+  (desktop, browser, Herdr) or with `P` (TUI). The correction lives in `config.toml`
+  (`[project_overrides]`, session id = project), so every later import keeps it; resume still
+  runs in the folder the session ran in. Clear the field, or "Back to the folder it ran in", to undo it.
   In the desktop, browser and Herdr views, hover any figure, heading, chart or control for what it
   means and how it is worked out (cost, cache hits, context, touched vs topic-matched notes).
 - **Note:** click a note's name in a session, or double-click it in the graph, for every session
@@ -376,6 +380,9 @@ output = 20.0
 cache_write_5m = 5.0
 cache_write_1h = 8.0
 cache_read = 0.20
+
+[project_overrides]                        # written by the session view's Project box
+"0b9c6c1e-…" = "~/code/right-project"
 ```
 
 No config file is needed. Flags override it (see the table below).
@@ -512,6 +519,7 @@ list connect sessions that share notes.
 `enter` open session, `esc` back, `1`-`9` open that note in your viewer, `R` resume the session in
 Claude Code, `N` save the session as a vault note, `A` ask Claude for improvements from the view's
 data (Session, Cost, Tools; Insights from the others), `t` set the session's task type by hand (then a letter; `a` goes back to the rules),
+`P` correct the session's project (Enter saves, empty goes back to the folder it ran in),
 `E` edit `tasks.toml` in `$VISUAL` or `$EDITOR` (an edit that doesn't load is undone and kept as
 `tasks.toml.rejected`), `r` import new sessions, `q` quit.
 

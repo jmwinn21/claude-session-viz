@@ -71,6 +71,9 @@ func (s *Session) UsesSkill(skill string) bool {
 
 type Session struct {
 	ID, Project, Title, Path string
+	// Cwd is the folder the session really ran in when Project was corrected by hand
+	// (config.toml project_overrides); "" means Project is that folder. Resume uses Dir().
+	Cwd string `json:",omitempty"`
 	// Harness is the coding harness the session ran in: "claude", "opencode" or "pi".
 	// "" means Claude Code (sessions archived before harnesses were recorded).
 	Harness string
@@ -85,6 +88,14 @@ type Session struct {
 	Skills     []string // slash commands and Skill tool calls, e.g. "daily-brief", "superpowers:brainstorming"
 	Skipped    int
 	Archived   bool
+}
+
+// Dir is the folder the session ran in, which a hand-corrected Project does not change.
+func (s *Session) Dir() string {
+	if s.Cwd != "" {
+		return s.Cwd
+	}
+	return s.Project
 }
 
 // ByModel sums usage per model, subagents included.

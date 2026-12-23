@@ -117,6 +117,7 @@ func (m *Model) Refresh() error {
 		m.cfg.IgnoreSkills, m.cfg.Hide = c.IgnoreSkills, c.Hide
 		m.cfg.OpenCode, m.cfg.Pi = c.OpenCode, c.Pi
 		m.cfg.Peers, m.cfg.Token = c.Peers, c.Token
+		m.cfg.ProjectOverrides = c.ProjectOverrides
 		if !m.Pinned {
 			m.cfg.Vaults, m.cfg.Projects = c.Vaults, c.Projects
 		}
@@ -194,6 +195,9 @@ func (m *Model) Refresh() error {
 	if len(peers) > 0 {
 		sort.Slice(ss, func(i, j int) bool { return ss[i].Start.After(ss[j].Start) })
 	}
+	m.cmu.RLock()
+	ss = SetProjects(ss, m.cfg.ProjectOverrides)
+	m.cmu.RUnlock()
 	loaded := map[string]*vault.Vault{}
 	for _, p := range m.cfg.Vaults {
 		tv := time.Now()
@@ -282,6 +286,42 @@ func (m *Model) Refresh() error {
 		close(m.ready)
 	}
 	return nil
+}
+
+// SetProjects gives each session in ov the project set there by hand. It copies the session
+// rather than change it, so the archive's, a peer's or Live's parse keep the recorded folder
+// (in Cwd, for resuming) and a removed override takes effect on the next Refresh.
+func SetProjects(ss []*parse.Session, ov map[string]string) []*parse.Session {
+	for i, x := range ss {
+		if p, ok := ov[x.ID]; ok && p != "" && p != x.Project {
+			c := *x
+			c.Cwd, c.Project = x.Dir(), p
+			ss[i] = &c
+		}
+	}
+	return ss
+}
+
+// SetProject saves one session's project in config.toml ("" = back to the recorded folder).
+// The next Refresh applies it.
+func SetProject(configPath, id, project string) error {
+	if configPath == "" || id == "" {
+		return fmt.Errorf("no config file or session to save a project for")
+	}
+	c, err := config.Load(configPath)
+	if err != nil {
+		return err
+	}
+	ov := map[string]string{}
+	for k, p := range c.ProjectOverrides {
+		ov[k] = config.Contract(p)
+	}
+	if p := strings.TrimSpace(project); p == "" {
+		delete(ov, id)
+	} else {
+		ov[id] = config.Contract(config.Expand(p))
+	}
+	return config.Set(configPath, "project_overrides", ov)
 }
 
 // TasksPath is tasks.toml beside config.toml.
@@ -598,7 +638,7 @@ type liveEntry struct {
 // not parsed again.
 func (m *Model) Live(within time.Duration) ([]LiveRow, error) {
 	m.cmu.RLock()
-	skip := m.cfg.IgnoreSkills
+	skip, ov := m.cfg.IgnoreSkills, m.cfg.ProjectOverrides
 	srcs := harness.Sources(m.cfg)
 	m.cmu.RUnlock()
 	defer harness.Close(srcs)
@@ -626,8 +666,9 @@ func (m *Model) Live(within time.Duration) ([]LiveRow, error) {
 			}
 			next[key] = le
 			if !slices.ContainsFunc(skip, le.s.UsesSkill) {
-				ss = append(ss, le.s)
-				active[le.s] = e.Mod
+				x := SetProjects([]*parse.Session{le.s}, ov)[0]
+				ss = append(ss, x)
+				active[x] = e.Mod
 			}
 		}
 	}

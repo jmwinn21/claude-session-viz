@@ -88,8 +88,8 @@ func Ask(m *model.Model, area, id string) (argv []string, dir string, err error)
 		}
 		path = "/api/session?id=" + url.QueryEscape(id)
 		if r, ok := m.Snap().ByID[id]; ok {
-			if fi, err := os.Stat(r.S.Project); err == nil && fi.IsDir() {
-				dir = r.S.Project
+			if fi, err := os.Stat(r.S.Dir()); err == nil && fi.IsDir() {
+				dir = r.S.Dir()
 			}
 		}
 	}

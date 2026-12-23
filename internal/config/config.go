@@ -49,8 +49,11 @@ type Config struct {
 	// Debug lists the diagnostic log categories that are on (see internal/diag).
 	Debug []string `toml:"debug"`
 	// Hide lists views and sections no front end shows (ids in internal/web/features.go).
-	Hide    []string         `toml:"hide"`
-	Pricing map[string]Price `toml:"pricing"`
+	Hide []string `toml:"hide"`
+	// ProjectOverrides maps a session id to the project it belongs to, set by hand in the
+	// session view; it wins over the folder the transcript recorded, on every import.
+	ProjectOverrides map[string]string `toml:"project_overrides"`
+	Pricing          map[string]Price  `toml:"pricing"`
 }
 
 // Expand replaces a leading ~ with the home directory.
@@ -90,6 +93,9 @@ func Load(path string) (Config, error) {
 	c.Projects, c.Store = Expand(c.Projects), Expand(c.Store)
 	for i, v := range c.Vaults {
 		c.Vaults[i] = Expand(v)
+	}
+	for id, p := range c.ProjectOverrides {
+		c.ProjectOverrides[id] = Expand(p)
 	}
 	for _, p := range []*string{&c.OpenCode, &c.Pi} {
 		if *p != "" && *p != "off" {

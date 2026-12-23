@@ -84,7 +84,7 @@ func saveSettings(m *model.Model, body map[string]json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	set, tasks := map[string]any{}, false
+	set, tasks := map[string]any{}, false // tasks: re-import after tasks.toml or a project changed
 	for key, raw := range body {
 		switch key {
 		case "theme", "palette", "viewer":
@@ -173,6 +173,18 @@ func saveSettings(m *model.Model, body map[string]json.RawMessage) error {
 				return err
 			}
 			tasks = true
+		case "project_override": // one session's project by hand ("" = back to the recorded folder)
+			var v struct {
+				Session string `json:"session"`
+				Project string `json:"project"`
+			}
+			if json.Unmarshal(raw, &v) != nil || v.Session == "" {
+				return fmt.Errorf("project_override must be {session, project}")
+			}
+			if err := model.SetProject(m.ConfigPath, v.Session, v.Project); err != nil {
+				return err
+			}
+			tasks = true // re-import, like a task type
 		case "share": // opt in to peers reading this machine's sessions
 			var v bool
 			if json.Unmarshal(raw, &v) != nil {

@@ -61,13 +61,15 @@ type ui struct {
 	notes    []link.Match
 	vp       viewport.Model
 	status   string
-	applied  [2]string // from and to as last applied, so esc can undo an edit
-	preset   int       // the next quick range D applies, an index into presets
-	picking  bool      // t on a session: the next letter picks its task type
+	applied  [2]string       // from and to as last applied, so esc can undo an edit
+	preset   int             // the next quick range D applies, an index into presets
+	picking  bool            // t on a session: the next letter picks its task type
+	proj     textinput.Model // P on a session: its project, saved on enter ("" = the recorded folder)
 }
 
 func Run(m *model.Model) error {
-	u := &ui{m: m, filter: textinput.New(), from: dateInput(), to: dateInput(), vp: viewport.New(80, 20)}
+	u := &ui{m: m, filter: textinput.New(), from: dateInput(), to: dateInput(), proj: textinput.New(), vp: viewport.New(80, 20)}
+	u.proj.Prompt = ""
 	u.filter.Placeholder = "/ to filter by title, project, date, model or skill"
 	u.table = table.New(table.WithColumns(columns(100)), table.WithFocused(true))
 	u.reload()
@@ -87,6 +89,29 @@ func dateInput() textinput.Model {
 	t := textinput.New()
 	t.Placeholder, t.CharLimit, t.Width, t.Prompt = "YYYY-MM-DD", 10, 10, ""
 	return t
+}
+
+// projKey edits the open session's project: enter saves it in config.toml and re-imports, esc cancels.
+func (u *ui) projKey(msg tea.KeyMsg) tea.Cmd {
+	switch msg.String() {
+	case "enter":
+		u.proj.Blur()
+		if err := model.SetProject(u.m.ConfigPath, u.curID, u.proj.Value()); err != nil {
+			u.status = "project not saved: " + err.Error()
+			u.setContent()
+			return nil
+		}
+		u.status = "project saved"
+		return func() tea.Msg { return refreshed{u.m.Refresh()} }
+	case "esc":
+		u.proj.Blur()
+		u.setContent()
+		return nil
+	}
+	var cmd tea.Cmd
+	u.proj, cmd = u.proj.Update(msg)
+	u.setContent()
+	return cmd
 }
 
 // snap is the Snap cut to the header's dates; every tab but Session and Live reads it.
@@ -242,6 +267,9 @@ func (u *ui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if u.to.Focused() {
 			return u, u.dateKey(&u.to, msg)
 		}
+		if u.proj.Focused() {
+			return u, u.projKey(msg)
+		}
 		if u.filter.Focused() {
 			if k == "enter" || k == "esc" {
 				u.filter.Blur()
@@ -278,6 +306,14 @@ func (u *ui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			u.picking = true
 			u.setContent()
 			return u, nil
+		case k == "P" && u.tab == 1 && u.m.ConfigPath != "":
+			if r, ok := u.m.Snap().ByID[u.curID]; ok {
+				u.proj.SetValue(r.S.Project)
+				u.proj.CursorEnd()
+				u.proj.Focus()
+				u.setContent()
+			}
+			return u, textinput.Blink
 		case k == "E" && u.m.ConfigPath != "":
 			return u, editTasks(model.TasksPath(u.m.ConfigPath))
 		case k == "q" || k == "ctrl+c":
@@ -343,7 +379,7 @@ func (u *ui) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			name, args := harness.ResumeArgs(r.S)
 			c := exec.Command(name, args...)
-			c.Dir = r.S.Project
+			c.Dir = r.S.Dir()
 			return u, tea.ExecProcess(c, func(err error) tea.Msg { return resumed{err} })
 		case k == "A": // Claude Code on this view's data: Session, Cost, Tools; the rest ask about Insights
 			area, id := "insights", ""
@@ -419,7 +455,7 @@ func (u *ui) View() string {
 			body = heatmap(snap) + body
 		}
 	}
-	help := "tab: switch  /: filter (3+ letters search prompts too)  F/T: from/to date  D: quick ranges  x: clear filters  enter: open  esc: back  1-9: open note  R: resume in its harness  N: save as a vault note  A: ask Claude about this view  t: set task type  E: edit task types  r: refresh  q: quit"
+	help := "tab: switch  /: filter (3+ letters search prompts too)  F/T: from/to date  D: quick ranges  x: clear filters  enter: open  esc: back  1-9: open note  R: resume in its harness  N: save as a vault note  A: ask Claude about this view  t: set task type  P: correct project  E: edit task types  r: refresh  q: quit"
 	return lipgloss.JoinHorizontal(lipgloss.Top, tabs...) + "\n" + body + "\n" + dimT.Render(u.status+"   "+help)
 }
 
@@ -463,6 +499,14 @@ func (u *ui) renderSession(s *model.Snap) string {
 	}
 	fmt.Fprintf(&b, "%s\n%s\n\n", boldT.Render(r.S.Title), dimT.Render(fmt.Sprintf("%s%s   %s   %s   %s   $%.2f   %s tokens   %.0f%% cache hits",
 		machine, harness.Label(r.S), r.S.Project, r.S.Start.Local().Format("2006-01-02 15:04"), fmtDur(r.Duration), r.Cost, fmtTok(r.Usage.Total()), r.CacheHit*100)))
+	switch {
+	case u.proj.Focused():
+		b.WriteString(boldT.Render("Project ") + u.proj.View() + dimT.Render("   enter: save (empty: the folder it ran in)   esc: cancel") + "\n")
+	case r.S.Cwd != "":
+		b.WriteString(boldT.Render("Project") + " " + r.S.Project + dimT.Render(" set by hand; ran in "+r.S.Cwd+"   P: change") + "\n")
+	default:
+		b.WriteString(dimT.Render("P: correct the project") + "\n")
+	}
 	if tr := s.Tasks[u.curID]; s.Shows("sessions.task") {
 		if tr.Primary == "" {
 			b.WriteString(boldT.Render("Task") + dimT.Render(" none matched") + "\n")

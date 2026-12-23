@@ -32,7 +32,7 @@ const hms = (t) => new Date(t).toTimeString().slice(0, 8);
 const SHELP = {
   harness: 'The coding harness the session ran in: Claude Code, OpenCode or pi. Filter the list with its name, e.g. opencode',
   machine: 'The machine the session ran on. This server\'s own sessions have no tag; peer servers (config.toml peers) show their short host name, e.g. homelab',
-  project: 'The folder the harness ran in',
+  project: 'The folder the harness ran in, or the project set by hand in this view (Project box), which every import keeps',
   start: 'When the first message of the session was written',
   duration: 'Time from the first message to the last, idle time included',
   cost: 'Estimated API price: tokens of every turn, subagents included, times the model\'s price per million tokens. Models with no known price count the cost the harness reported (OpenCode, pi), or $0',
@@ -130,6 +130,8 @@ export default class Csviz extends View {
     this.projects.on("submit", (_e, cx) => this.save({ projects: this.projects.value().trim() }, cx));
     // task types: words for a session's hand-set type, and the fields of the type being edited
     this.twords = InputState.new({ placeholder: "Words that should have matched, e.g. traceback" });
+    this.pfield = InputState.new({ placeholder: "Project folder, e.g. ~/code/app" }); // the open session's project, saved on enter
+    this.pfield.on("submit", (_e, cx) => this.setProject(this.pfield.value(), cx));
     this.tt = Object.fromEntries(["id", "label", "broader", "alt", "skills", "projects"].map((k) => [k, InputState.new({ placeholder: k === "alt" ? "words, separated by commas" : k })]));
     this.ttEdit = null; // index in prefs.taskTypes, -1 for a new type, null for none
     this.binPath = InputState.new({ placeholder: "Full path to csviz" });
@@ -192,7 +194,7 @@ export default class Csviz extends View {
       more: (cx) => { this.tl.limit += 150; cx.notify(); } };
     cx.notify();
     cx.spawn(async (cx) => {
-      try { this.detail = JSON.parse(await this.csviz(["json", "/api/session?id=" + encodeURIComponent(id)])); }
+      try { this.detail = JSON.parse(await this.csviz(["json", "/api/session?id=" + encodeURIComponent(id)])); this.pfield.set_value(this.detail.summary.project); }
       catch (e) { this.detail = { error: String(e.message) }; }
       cx.notify();
     });
@@ -263,6 +265,20 @@ export default class Csviz extends View {
   removeVault(path, cx) { this.save({ vaults: this.prefs.vaults.map((v) => v.path).filter((p) => p !== path) }, cx); }
 
   saveSkills(cx) { this.save({ ignore_skills: this.skills.value().split(",") }, cx); }
+
+  // setProject corrects the open session's project ("" = back to the folder it ran in); config.toml
+  // keeps it, so every import applies it again.
+  setProject(project, cx) {
+    const id = this.detail?.summary?.id;
+    this.projNotice = "Saving…";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try { this.useSettings(JSON.parse(await this.csviz(["set", JSON.stringify({ project_override: { session: id, project: project.trim() } })]))); this.projNotice = ""; }
+      catch (e) { this.projNotice = "Not saved: " + String(e.message).replace(/^csviz: /, ""); }
+      this.load(cx);
+      this.openSession(id, cx);
+    });
+  }
 
   // setTask sets the open session's type by hand ("" = back to the rules), adding the typed words
   // to that type, then reloads the session so its new type and the rules' verdict show.
@@ -402,11 +418,17 @@ export default class Csviz extends View {
     if (d.error) return empty(t, d.error);
     const sm = d.summary, s = d.session;
     const side = v_flex().w(280).flex_none().gap(6).children([
-      btn("resume", "Resume in a new tab", true, () => run("tab.new", { name: sm.title.slice(0, 30), folder: s.Project, argv: d.resumeArgv || ["claude", "--resume", s.ID] })).tooltip("Open a Herdr tab in the session's folder running its harness's resume command, to carry on where it stopped"),
+      btn("resume", "Resume in a new tab", true, () => run("tab.new", { name: sm.title.slice(0, 30), folder: s.Cwd || s.Project, argv: d.resumeArgv || ["claude", "--resume", s.ID] })).tooltip("Open a Herdr tab in the session's folder running its harness's resume command, to carry on where it stopped"),
       btn("savenote", "Save as a vault note", false, (_e, cx) => this.saveNote(sm.id, cx)).tooltip("Write this session (prompts with their cost, task type, linked notes) as a Markdown note in your first vault's csviz/sessions folder"),
-      this.askBtn("session", sm.id, s.Project),
+      this.askBtn("session", sm.id, s.Cwd || s.Project),
       this.noteNotice ? div().text_size(11).text_color(t.muted).child(this.noteNotice) : null,
       on("view.explore") && on("explore.compare") ? btn("cmp-add", this.cmp.includes(sm.id) ? "In compare" : `Compare (${this.cmp.length}/2)`, this.cmp.includes(sm.id), (_e, cx) => this.addCompare(sm.id, cx)).tooltip("Pick two sessions to see side by side on the Explore tab") : null,
+      head3("Project", SHELP.project),
+      s.Cwd ? div().text_size(11).text_color(t.dim).child("Set by hand; ran in " + s.Cwd) : null,
+      field(t, this.pfield),
+      h_flex().gap(4).children([btn("proj-save", "Save project", false, (_e, cx) => this.setProject(this.pfield.value(), cx)),
+        s.Cwd ? btn("proj-reset", "Back to the folder it ran in", false, (_e, cx) => this.setProject("", cx)) : null].filter(Boolean)),
+      this.projNotice ? div().text_size(11).text_color(t.muted).child(this.projNotice) : null,
       ...(on("sessions.task") ? [head3("Task", SHELP.task), d.task?.why?.length
         ? v_flex().children([div().child(d.task.label), div().text_size(11).text_color(t.dim).child(d.task.why.join(", ")),
           d.task.byHand ? div().text_size(11).text_color(t.dim).child(`The rules said: ${d.task.auto ? `${d.task.auto} (${(d.task.autoWhy || []).join(", ")})` : "no type"}`) : null,

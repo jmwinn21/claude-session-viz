@@ -117,9 +117,9 @@ func Resume(s *parse.Session) string {
 	name, args := ResumeArgs(s)
 	cmd := name + " " + strings.Join(args, " ")
 	if runtime.GOOS == "windows" {
-		return `cd /d "` + s.Project + `" && ` + cmd
+		return `cd /d "` + s.Dir() + `" && ` + cmd
 	}
-	return "cd '" + strings.ReplaceAll(s.Project, "'", `'\''`) + "' && " + cmd
+	return "cd '" + strings.ReplaceAll(s.Dir(), "'", `'\''`) + "' && " + cmd
 }
 
 // Close shuts anything the sources opened (OpenCode's database). Sources are rebuilt on every

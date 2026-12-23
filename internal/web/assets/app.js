@@ -181,7 +181,7 @@ const machineTag = m => !m ? '' : ` <span class="tag machine" title="${esc(SHELP
 const SHELP = {
   harness: 'The coding harness the session ran in: Claude Code, OpenCode or pi. Filter the list with its name, e.g. opencode',
   machine: 'The machine the session ran on. This server\'s own sessions have no tag; peer servers (config.toml peers) show their short host name, e.g. homelab',
-  project: 'The folder the harness ran in',
+  project: 'The folder the harness ran in, or the project set by hand in this view (Project box), which every import keeps',
   start: 'When the first message of the session was written',
   duration: 'Time from the first message to the last, idle time included',
   cost: 'Estimated API price: tokens of every turn, subagents included, times the model\'s price per million tokens. Models with no known price count the cost the harness reported (OpenCode, pi), or $0',
@@ -265,6 +265,15 @@ function taskBox(d, id) {
     <button class="btn">Save type</button> <small id="tmsg" class="dim" role="status"></small></form>`;
 }
 
+// projBox: the session's project, with a field to correct it; config.toml keeps the correction
+function projBox(d) {
+  const cwd = d.session.Cwd || '', projects = [...new Set(sessions.map(s => s.project))].sort();
+  return `<h3 title="${esc(SHELP.project)}">Project</h3>${cwd ? `<p><small class="dim">Set by hand; ran in ${esc(cwd)}</small></p>` : ''}
+    <form id="pform" class="tform"><label>Project <input id="ppick" list="plist" value="${esc(d.summary.project)}" aria-label="Project for this session"></label>
+    <datalist id="plist">${projects.map(p => `<option value="${esc(p)}">`).join('')}</datalist>
+    <span><button class="btn">Save project</button>${cwd ? ' <button type="button" class="btn" id="preset">Back to the folder it ran in</button>' : ''}</span> <small id="pmsg" class="dim" role="status"></small></form>`;
+}
+
 async function openSession(id) {
   const d = await api('/api/session?id=' + encodeURIComponent(id));
   const sm = d.summary;
@@ -278,7 +287,14 @@ async function openSession(id) {
     ${on('session.context') ? contextChart(d.session.Turns || [], d.turnCost || []) : ''}
     ${on('session.replay') ? `<p class="replay"><label title="${esc(SHELP.replay)}">Replay <input type="range" id="rslider" min="0" max="1000" value="1000" aria-label="Replay the session up to a point in time"></label> <span id="rlabel" class="dim" title="${esc(SHELP.turns)}">Whole session</span></p>` : ''}
     <div class="cols"><div><label title="${esc(SHELP.tools)}"><input type="checkbox" id="showtools"> Show tool calls (${(d.session.Tools || []).length})</label>${timeline(d.session, d.promptCost)}</div>
-    <aside>${on('sessions.task') ? taskBox(d, id) : ''}<h3 title="${esc(SHELP.notes)}">Vault notes</h3><ul>${notes}</ul>${on('session.related') ? `<h3 title="${esc(SHELP.topics)}">Topics</h3><p>${topics}</p><h3 title="${esc(SHELP.relatedSessions)}">Related sessions</h3><ul>${related}</ul>` : ''}</aside></div>`;
+    <aside>${projBox(d)}${on('sessions.task') ? taskBox(d, id) : ''}<h3 title="${esc(SHELP.notes)}">Vault notes</h3><ul>${notes}</ul>${on('session.related') ? `<h3 title="${esc(SHELP.topics)}">Topics</h3><p>${topics}</p><h3 title="${esc(SHELP.relatedSessions)}">Related sessions</h3><ul>${related}</ul>` : ''}</aside></div>`;
+  const setProj = async project => {
+    $('#pmsg').textContent = 'Saving…';
+    try { await api('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project_override: { session: id, project } }) }); await load(); openSession(id); }
+    catch (err) { $('#pmsg').textContent = 'Not saved: ' + err.message; }
+  };
+  $('#pform').onsubmit = e => { e.preventDefault(); setProj($('#ppick').value); };
+  if ($('#preset')) $('#preset').onclick = () => setProj('');
   if ($('#rslider')) $('#rslider').oninput = e => replay(d, +e.target.value);
   if ($('#tform')) {
     $('#tform').onclick = e => { const w = e.target.closest('[data-word]'); if (w) { const i = $('#twords'); i.value = [i.value, w.dataset.word].filter(Boolean).join(', '); w.remove(); } };
