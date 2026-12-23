@@ -7,7 +7,7 @@ links them to Obsidian notes, and shows them in four front ends. User docs: [REA
 
 ```sh
 make test    # go test ./... ; run before every commit (herdr/graph_test.go times the mod's graph
-             # pan, zoom and Find frames through herdr-app check; skipped without herdr-app)
+             # pan, zoom and Find frames and its Sessions tab through herdr-app check; skipped without herdr-app)
 make tui     # static build to bin/csviz (CGO_ENABLED=0), no desktop window
 make app     # desktop build (Wails) to the same bin/csviz, a superset; Linux needs gtk3 + webkit2gtk-4.1
 make install # make app if GTK + WebKit are present (or macOS), else make tui; copies to BINDIR (~/.local/bin) as `csviz.new`, then renames it over, so a running csviz doesn't block it ("Text file busy"); a running `csviz serve` (the systemd user unit in README "Another machine") keeps the old build until restarted
@@ -46,7 +46,7 @@ Try changes against a scratch archive so the real one is untouched:
 | `internal/web` | HTTP API (`/api/*`) plus the embedded browser/desktop UI in `assets/`. `settings.go` validates and saves Settings (`GET`/`POST /api/settings`), including `task_types` (the whole list plus renames) and `task_override` (one session's type and words for it), which write `tasks.toml` and Refresh. `ask.go` (`Ask`, `AskAreas`) writes one area's API data to `<cache>/csviz/ask-AREA.json` and returns the `claude` command that reads it; `csviz ask`, the TUI's `A`, the Herdr mod's tab and the browser's copied command all go through it, so a new area is one `AskAreas` entry plus a button in each front end. A section's area id is its feature id (`cost.prompts`; `tools.calls` is the only one with no feature), and every field it sends needs an `askHelp` line (`ask_test.go` checks). `features.go` lists every view and section Settings can hide (`hide` in config.toml); a new one gets an id there and an `on(id)` / `Shows(id)` check in every front end. `auth.go` (`Protect`) gates `csviz serve` with the config `token`; `csviz json` stays unguarded. `/api/export` serves this machine's own sessions to peers only with `share = true` and a token; `Refresh` merges each `peers` URL's export, setting `Session.Machine` (empty for local sessions), and never re-exports them. After the first fetch a process asks `?since=` (the last export's `as_of`, less a minute) and gets only sessions active since then plus every id, so deletions drop (`model.syncPeer`). The UI is also the phone PWA: `manifest.webmanifest`, `sw.js` (cache-first shell; bump `CACHE` when shell assets change), `icon-*.png` (from `make icons`) |
 | `tools/genicons` | Draws the PWA icons (rounded square, heatmap strip) with the stdlib image package; `make icons` regenerates them |
 | `herdr/csviz` | Herdr mod (JS, GPUI elements, no DOM). Reads data with `csviz json /api/...` and saves settings with `csviz set JSON` |
-| `herdr/graph_test.go` | Render-cost check for the mod: runs `testdata/graphcheck` (a made-up graph) through `herdr-app check` |
+| `herdr/graph_test.go` | Render-cost check for the mod: runs `testdata/graphcheck` (a made-up graph) and `testdata/listcheck` (made-up sessions; the Sessions tab shows 100 rows to fit the budget) through `herdr-app check` |
 
 Vault indexing and topic matching, with timings and known weaknesses: [docs/indexing.md](docs/indexing.md).
 

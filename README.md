@@ -95,7 +95,7 @@ phone layout: tabs in a bottom bar, dates under **Dates** at the top, sessions a
   project, date, model, harness (`opencode`, `pi`), skill or task type
   (`task:<id>` lists one type and its narrower types). Three or more letters also search everything you typed to the harness, and show the matching
   lines (in the Herdr mod, press Enter to search prompts). The desktop and browser table shows 200
-  rows, then "Show the next 500".
+  rows, then "Show the next 500"; the Herdr mod shows the first 100 (filter to reach the rest).
 - **Session:** your prompts in order, subagents (click to expand), linked notes, topics and related
   sessions. Tool calls are hidden; "Show tool calls" brings them back. Long sessions show 150 events
   at a time in the Herdr mod. Each prompt shows what it cost (every turn until your next prompt,

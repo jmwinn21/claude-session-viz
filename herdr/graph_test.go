@@ -66,14 +66,28 @@ func checkGraphFrame(t *testing.T, step string) {
 
 // graphCheck runs testdata/graphcheck with one step through herdr-app check and returns the number
 // it reports.
-func graphCheck(t *testing.T, step string) int {
+func graphCheck(t *testing.T, step string) int { return modCheck(t, "graphcheck", step) }
+
+// The Sessions tab renders on launch and on every Herdr state change; a long archive ran it past
+// the budget ("This view could not be re-rendered: interrupted ... at list").
+func TestSessionsFitRenderBudget(t *testing.T) {
+	ms := modCheck(t, "listcheck", "list")
+	t.Logf("sessions frame %d ms", ms)
+	if ms > 35 {
+		t.Errorf("sessions frame took %d ms; want at most 35 of Herdr's 50 ms render budget", ms)
+	}
+}
+
+// modCheck runs testdata/NAME with one step through herdr-app check and returns the number it
+// reports as "NAME step=N".
+func modCheck(t *testing.T, name, step string) int {
 	herdr, err := exec.LookPath("herdr-app")
 	if err != nil {
 		t.Skip("herdr-app not on PATH")
 	}
 	dir := t.TempDir()
 	for src, dst := range map[string]string{
-		"csviz/main.js": "csviz.js", "testdata/graphcheck/main.js": "main.js", "csviz/mod.json": "mod.json",
+		"csviz/main.js": "csviz.js", "testdata/" + name + "/main.js": "main.js", "csviz/mod.json": "mod.json",
 	} {
 		b, err := os.ReadFile(src)
 		if err != nil {
@@ -87,9 +101,9 @@ func graphCheck(t *testing.T, step string) int {
 		}
 	}
 	out, _ := exec.Command(herdr, "check", dir).CombinedOutput()
-	m := regexp.MustCompile(`graphcheck ` + step + `=(\d+)`).FindSubmatch(out)
+	m := regexp.MustCompile(name + ` ` + step + `=(\d+)`).FindSubmatch(out)
 	if m == nil {
-		t.Fatalf("graph render did not finish:\n%s", out)
+		t.Fatalf("%s render did not finish:\n%s", name, out)
 	}
 	n, _ := strconv.Atoi(string(m[1]))
 	return n

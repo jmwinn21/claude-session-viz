@@ -372,7 +372,8 @@ export default class Csviz extends View {
       div().text_size(22).child(`${this.sessions.length} sessions since ${first?.slice(0, 10)}. ${usd(total)} spent, ${linked} linked to your notes.`),
       on("sessions.heatmap") ? heatmap(t, this.stats.byDay || [], (day, cx) => { this.filter.set_value(day); cx.notify(); }) : null,
       field(t, this.filter),
-      v_flex().children(rows.slice(0, 300).map((s) =>
+      // ponytail: first 100 rows only, more runs past Herdr's 50 ms render budget; the filter reaches the rest
+      v_flex().children(rows.slice(0, 100).map((s) =>
         h_flex().id(`s-${s.id}`).gap(14).px(8).py(5).rounded(4).hover((x) => x.bg(t.hover)).cursor_pointer()
           .on_click((_e, cx) => this.openSession(s.id, cx))
           .children([
@@ -388,6 +389,7 @@ export default class Csviz extends View {
             div().w(70).flex_none().text_right().text_color(s.errors ? t.blocked : t.dim).child(s.errors ? `${s.errors} failed` : plural(s.tools, "tool")),
             div().w(56).flex_none().text_right().text_color(t.dim).child(s.notes ? plural(s.notes, "note") : ""),
           ]))),
+      rows.length > 100 ? div().text_color(t.dim).child(`Showing 100 of ${rows.length}. Filter to find the rest.`) : null,
       rows.length ? null : empty(t, "No sessions match. Clear the filter to see all."),
     ].filter(Boolean));
   }
